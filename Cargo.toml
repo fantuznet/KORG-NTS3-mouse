@@ -9,10 +9,18 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts"] }
 enigo = "0.6.1"
 midir = "0.11.2"
 png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+# Use Direct3D on Windows, including the Microsoft software adapter on VMs.
+eframe = { version = "0.31.1", default-features = false, features = ["wgpu"] }
+wgpu = { version = "24.0", default-features = false, features = ["dx12"] }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "wayland", "x11"] }
 
 [profile.release]
 strip = "symbols"

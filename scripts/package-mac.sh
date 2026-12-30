@@ -8,7 +8,8 @@ mkdir -p "$app/Contents/MacOS"
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
 test -n "$version"
 lipo -create target/{x86_64,aarch64}-apple-darwin/release/nts3-mouse -output "$bin"
-lipo -verify_arch x86_64 arm64 "$bin"
+lipo "$bin" -verify_arch x86_64 arm64
+lipo -archs "$bin"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

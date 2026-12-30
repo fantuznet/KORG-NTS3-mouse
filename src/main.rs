@@ -154,16 +154,15 @@ impl eframe::App for App {
                     _ => None,
                 })
             }) {
-                done.set(
-                    self.desktop.is_none()
-                        && self.connected.is_none()
-                        && view::check_window(&image).is_ok(),
-                );
+                match view::check_window(&image) {
+                    Ok(()) => done.set(self.desktop.is_none() && self.connected.is_none()),
+                    Err(err) => eprintln!("Window check failed. {err:#}"),
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else if ctx.cumulative_pass_nr() > 60 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
-                if ctx.cumulative_pass_nr() == 2 {
+                if matches!(ctx.cumulative_pass_nr(), 2 | 12 | 30) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
                 }
                 ctx.request_repaint();
@@ -179,6 +178,14 @@ fn main() -> Result<()> {
         .then(|| Rc::new(Cell::new(false)));
     let flag = smoke.clone();
     let options = eframe::NativeOptions {
+        #[cfg(windows)]
+        wgpu_options: {
+            let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut gpu.wgpu_setup {
+                setup.power_preference = wgpu::PowerPreference::LowPower;
+            }
+            gpu
+        },
         viewport: egui::ViewportBuilder::default()
             .with_title("NTS-3 Mouse")
             .with_inner_size([708.0, 614.0])
@@ -189,6 +196,16 @@ fn main() -> Result<()> {
         "io.github.fantuznet.NTS3Mouse",
         options,
         Box::new(move |creation| {
+            #[cfg(windows)]
+            if flag.is_some()
+                && let Some(gpu) = &creation.wgpu_render_state
+            {
+                let info = gpu.adapter.get_info();
+                eprintln!(
+                    "Renderer {:?}, {:?}, {}",
+                    info.backend, info.device_type, info.name
+                );
+            }
             view::style(&creation.egui_ctx);
             Ok(Box::new(App::new(flag)))
         }),

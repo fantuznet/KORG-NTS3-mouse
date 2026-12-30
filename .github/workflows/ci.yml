@@ -55,8 +55,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "$PWD\target\release\nts3-mouse.exe" -ArgumentList '--smoke-window','--snapshot' -PassThru -WindowStyle Hidden
-          if (-not $p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw 'Preview failed' }
+          $errFile = Join-Path $env:RUNNER_TEMP "nts3-smoke.log"
+          $p = Start-Process -FilePath "$PWD\target\release\nts3-mouse.exe" -ArgumentList '--smoke-window','--snapshot' -PassThru -WindowStyle Hidden -RedirectStandardError $errFile
+          if (-not $p.WaitForExit(60000)) { throw 'Preview timeout after 60 seconds' }
+          Get-Content -LiteralPath $errFile
+          if ($p.ExitCode -ne 0) { throw "Preview exited with code $($p.ExitCode)" }
+          if (-not (Test-Path -LiteralPath nts3-preview.png)) { throw 'Missing preview image' }
           Compress-Archive -Path target\release\nts3-mouse.exe,README.md,LICENSE,docs -DestinationPath nts3-mouse-windows-x64.zip
       - name: Check Linux preview and package
         if: runner.os == 'Linux'
