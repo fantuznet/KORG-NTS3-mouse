@@ -1,14 +1,9 @@
 //! MIDI input discovery and bounded event delivery, adapted from
 //! OpenTheremin Bridge's ports.rs and GUI monitor. See LICENSE and README.
-use crate::pad::Message;
+use crate::input::{self, Inbox};
 use anyhow::{Context, Result, anyhow, ensure};
 use eframe::egui;
 use midir::{Ignore, MidiInput, MidiInputConnection};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver},
-};
 use std::time::Instant;
 
 const NAME: &str = "NTS-3 Mouse";
@@ -61,15 +56,16 @@ pub fn suggested(ports: &[Port]) -> Option<usize> {
 
 pub struct Connection {
     _input: MidiInputConnection<()>,
-    pub events: Receiver<(Instant, Message)>,
-    overflow: Arc<AtomicBool>,
+    pub inbox: Inbox,
     pub port: Port,
 }
 
 impl Connection {
     pub fn open(port: &Port, ctx: egui::Context) -> Result<Self> {
         let mut input = MidiInput::new(NAME)?;
-        input.ignore(Ignore::All);
+        // Let the health check observe realtime traffic. Only parsed control
+        // changes and program changes ever enter the bounded queue.
+        input.ignore(Ignore::Sysex);
         let endpoint = input
             .find_port_by_id(&port.id)
             .context("Input disappeared. Refresh the list.")?;
@@ -77,18 +73,13 @@ impl Connection {
             sanitize_display_text(&input.port_name(&endpoint)?) == port.name,
             "Input changed. Refresh the list."
         );
-        let (tx, events) = mpsc::sync_channel(512);
-        let overflow = Arc::new(AtomicBool::new(false));
-        let full = overflow.clone();
+        let (capture, inbox) = input::channel(Instant::now());
         let connection = input
             .connect(
                 &endpoint,
                 NAME,
                 move |_, bytes, ()| {
-                    if let Some(message) = Message::parse(bytes) {
-                        if tx.try_send((Instant::now(), message)).is_err() {
-                            full.store(true, Ordering::Release);
-                        }
+                    if capture.receive(Instant::now(), bytes) {
                         ctx.request_repaint();
                     }
                 },
@@ -97,14 +88,9 @@ impl Connection {
             .map_err(|e| anyhow!("Cannot open MIDI input. {e}"))?;
         Ok(Self {
             _input: connection,
-            events,
-            overflow,
+            inbox,
             port: port.clone(),
         })
-    }
-
-    pub fn overrun(&self) -> bool {
-        self.overflow.load(Ordering::Acquire)
     }
 }
 

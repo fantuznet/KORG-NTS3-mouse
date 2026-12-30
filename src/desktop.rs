@@ -53,8 +53,10 @@ impl Desktop {
             pixels: Pixels::default(),
         })
     }
+}
 
-    pub fn send(&mut self, event: Action) -> Result<()> {
+impl crate::input::Output for Desktop {
+    fn send(&mut self, event: Action) -> Result<()> {
         match event {
             Action::Click(side) => {
                 let button = match side {

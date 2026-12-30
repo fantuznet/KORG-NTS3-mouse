@@ -1,11 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod desktop;
+mod input;
 mod midi;
 mod pad;
 mod session;
 mod view;
 
+#[cfg(test)]
+mod reliability;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +16,7 @@ use anyhow::{Result, anyhow, ensure};
 use desktop::Desktop;
 use eframe::egui;
 use midi::{Connection, Port};
-use session::{IDLE, Session};
+use session::Session;
 use std::time::{Duration, Instant};
 use std::{cell::Cell, rc::Rc};
 
@@ -109,7 +112,7 @@ impl App {
             return Ok(());
         };
         let now = Instant::now();
-        ctx.request_repaint_after(Duration::from_secs(1));
+        ctx.request_repaint_after(link.inbox.poll_interval());
         if now.duration_since(self.checked) >= Duration::from_secs(1) {
             ensure!(
                 midi::inputs()?.contains(&link.port),
@@ -117,20 +120,11 @@ impl App {
             );
             self.checked = now;
         }
-        ensure!(
-            self.desktop.is_none() || now.duration_since(self.session.last_used) < IDLE,
-            "Mouse stopped after five minutes of inactivity."
-        );
-        ensure!(!link.overrun(), "MIDI queue full. Reconnect to continue.");
-        let events: Vec<_> = link.events.try_iter().take(512).collect();
-        let output = self.session.batch(Instant::now(), events)?;
-        ensure!(!link.overrun(), "MIDI queue full. Reconnect to continue.");
-        if let Some(desktop) = &mut self.desktop {
-            for event in output {
-                desktop.send(event)?;
-            }
-        }
-        Ok(())
+        link.inbox.pump(
+            &mut self.session,
+            Instant::now(),
+            self.desktop.as_mut().map(|d| d as &mut dyn input::Output),
+        )
     }
 }
 
@@ -145,6 +139,9 @@ impl eframe::App for App {
             self.error = Some(format!("{error:#}"));
         }
         self.draw(ctx);
+        if let Some(delay) = self.session.flush_delay(Instant::now()) {
+            ctx.request_repaint_after(delay);
+        }
         if let Some(done) = &self.smoke {
             if done.get() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

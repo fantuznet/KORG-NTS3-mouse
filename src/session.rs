@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 pub const IDLE: Duration = Duration::from_secs(300);
 const MAX_AGE: Duration = Duration::from_millis(250);
+// Give the two fine controllers a bounded opportunity to arrive. The
+// deadline starts at the first complete XY and never extends on a stream.
+const PAIR_WINDOW: Duration = Duration::from_millis(4);
 
 pub struct Session {
     pub pad: Pad,
@@ -14,6 +17,7 @@ pub struct Session {
     pub monitor: VecDeque<(u64, u8, u8, u8)>,
     pub last_used: Instant,
     since: Instant,
+    pending_since: Option<Instant>,
 }
 
 impl Session {
@@ -26,6 +30,7 @@ impl Session {
             monitor: VecDeque::with_capacity(32),
             last_used: since,
             since,
+            pending_since: None,
         }
     }
 
@@ -35,6 +40,32 @@ impl Session {
 
     pub fn preview_ready(&self) -> bool {
         self.pad.seen_stroke && !self.pad.down
+    }
+
+    pub fn trace_csv(&self) -> String {
+        use std::fmt::Write as _;
+        let mut csv = String::from("elapsed_ms,channel,cc,value\n");
+        for (ms, ch, cc, v) in &self.monitor {
+            writeln!(csv, "{ms},{ch},{cc},{v}").expect("writing to String");
+        }
+        csv
+    }
+
+    pub fn flush_delay(&self, now: Instant) -> Option<Duration> {
+        self.pending_since
+            .map(|first| PAIR_WINDOW.saturating_sub(now.saturating_duration_since(first)))
+    }
+
+    fn flush_due(&mut self, at: Instant, out: &mut Vec<Action>) -> Result<()> {
+        if let Some(first) = self.pending_since {
+            let age = at.saturating_duration_since(first);
+            ensure!(age <= MAX_AGE, "Stale pointer data. Reconnect to continue.");
+            if age >= PAIR_WINDOW {
+                self.pending_since = None;
+                self.pad.flush(self.cfg, out);
+            }
+        }
+        Ok(())
     }
 
     // Validate the entire batch before passing anything to the desktop.
@@ -55,6 +86,7 @@ impl Session {
             if msg == Message::Program(self.cfg.channel) {
                 bail!("Program changed. Reconnect to resume.");
             }
+            self.flush_due(at, &mut out)?;
             let elapsed = (at - self.since).as_millis() as u64;
             if let Message::Cc { ch, cc, value } = msg {
                 if self.monitor.len() == 32 {
@@ -63,8 +95,13 @@ impl Session {
                 self.monitor.push_back((elapsed, ch, cc, value));
             }
             self.pad.input(self.cfg, elapsed, msg, &mut out);
+            if self.pad.pending_xy() {
+                self.pending_since.get_or_insert(at);
+            } else {
+                self.pending_since = None;
+            }
         }
-        self.pad.flush(self.cfg, &mut out);
+        self.flush_due(now, &mut out)?;
         for action in &out {
             self.last_used = now;
             match *action {

@@ -22,6 +22,9 @@ wgpu = { version = "24.0", default-features = false, features = ["dx12"] }
 [target.'cfg(not(windows))'.dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wayland", "x11"] }
 
+[dev-dependencies]
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
 [profile.release]
 strip = "symbols"
 

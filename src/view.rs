@@ -1,5 +1,5 @@
 use crate::App;
-use crate::pad::{GROUPS, Message, Mode};
+use crate::pad::{GROUPS, Message, Mode, StripMode};
 use eframe::egui::{
     self, Align2, Button, Color32 as Color, FontId, Frame, Pos2, Rect, RichText, Sense, Stroke, Ui,
     pos2, vec2,
@@ -231,13 +231,18 @@ impl App {
                             });
                             ui.horizontal(|ui| {
                                 ui.label(small("FX DEPTH"));
-                                ui.selectable_value(&mut cfg.centre_reset, false, "Tap");
-                                ui.selectable_value(&mut cfg.centre_reset, true, "Centre reset");
+                                ui.selectable_value(&mut cfg.strip, StripMode::Tap, "Tap");
+                                ui.selectable_value(
+                                    &mut cfg.strip,
+                                    StripMode::CentreReset,
+                                    "Centre reset",
+                                );
+                                ui.selectable_value(&mut cfg.strip, StripMode::Off, "Off");
                                 ui.label(
-                                    RichText::new(if cfg.centre_reset {
-                                        "Touch centre before each click."
-                                    } else {
-                                        "Pause 200 ms between taps."
+                                    RichText::new(match cfg.strip {
+                                        StripMode::CentreReset => "Touch centre before each click.",
+                                        StripMode::Tap => "Pause 200 ms between taps.",
+                                        StripMode::Off => "Movement only. Clicks disabled.",
                                     })
                                     .color(MUTED)
                                     .size(13.),
@@ -268,6 +273,8 @@ impl App {
                                 "Preview only. Connect an NTS-3 to enable the mouse."
                             } else if !self.can_arm() {
                                 "Slide on the XY pad and lift to verify the input."
+                            } else if self.session.cfg.strip==StripMode::Off {
+                                "Preview ready. Only the pointer will move."
                             } else {
                                 "Preview ready. Check both clicks before enabling."
                             };
@@ -282,7 +289,14 @@ impl App {
                         });
                         if online {
                             ui.collapsing("MIDI monitor", |ui| {
-                                ui.label(small("Last 32 controls on this port, newest first"));
+                                ui.horizontal(|ui| {
+                                    ui.label(small("Last 32 controls on this port, newest first"));
+                                    if ui.add_enabled(!self.session.monitor.is_empty(),Button::new("Copy trace"))
+                                        .on_hover_text("Copy time, MIDI channel, controller and value as CSV, oldest first")
+                                        .clicked() {
+                                        ui.ctx().copy_text(self.session.trace_csv());
+                                    }
+                                });
                                 for (ms, ch, cc, v) in self.session.monitor.iter().rev() {
                                     ui.monospace(format!(
                                         "{ms:>7} ms    CH {ch:>2}    CC {cc:>3}    {v:>3}"
@@ -338,7 +352,9 @@ impl App {
                 send(cfg.base() + 2, 127 - coarse(p.y, strip.y_range()));
             }
             // The simulator feeds the same mapping but never the desktop sink.
-            let _ = self.session.batch(now, messages);
+            if self.session.batch(now, messages).is_err() {
+                self.stop();
+            }
         }
         let p = ui.painter();
         p.rect_filled(strip, 10., INK);
@@ -348,6 +364,9 @@ impl App {
             strip.max,
         );
         let mut zones = [("Right", ORANGE), ("Left", MINT)];
+        if cfg.strip == StripMode::Off {
+            zones = [("Off", Color::from_rgb(187, 201, 206)); 2];
+        }
         if cfg.flip_depth {
             zones.swap(0, 1);
         }
@@ -436,4 +455,88 @@ fn coarse(v: f32, range: egui::Rangef) -> u8 {
 }
 fn at(r: Rect, [x, y]: [f32; 2]) -> Pos2 {
     r.min + vec2(x * r.width(), y * r.height())
+}
+
+#[cfg(test)]
+mod simulator {
+    use super::*;
+    use egui::{Event, PointerButton, RawInput};
+
+    // Draw the actual surface and send synthetic egui events only. This
+    // deliberately bypasses the OS window, MIDI hardware and mouse backend.
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<Event>) -> Rect {
+        let mut strip = Rect::NOTHING;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(670., 500.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.surface(ui);
+                strip = ctx.read_response(ui.id().with("strip")).unwrap().rect;
+            });
+        });
+        strip
+    }
+
+    fn press(pos: Pos2, pressed: bool) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]
+    }
+
+    fn demo() -> (App, egui::Context) {
+        let mut app = App::new(Some(Default::default()));
+        let ctx = egui::Context::default();
+        style(&ctx);
+        app.session = crate::Session::new(
+            Default::default(),
+            Instant::now() - std::time::Duration::from_secs(1),
+        );
+        (app, ctx)
+    }
+
+    #[test]
+    fn simulated_regions_match_what_they_display() {
+        for (y, swap, off, counts) in [
+            (0.2, false, false, [0, 1]),
+            (0.5, false, false, [0, 0]),
+            (0.8, false, false, [1, 0]),
+            (0.8, true, false, [0, 1]),
+            (0.8, false, true, [0, 0]),
+        ] {
+            let (mut app, ctx) = demo();
+            app.session.cfg.flip_depth = swap;
+            if off {
+                app.session.cfg.strip = StripMode::Off;
+            }
+            let strip = frame(&mut app, &ctx, vec![]);
+            let pos = at(strip, [0.5, y]);
+            frame(&mut app, &ctx, press(pos, true));
+            frame(&mut app, &ctx, press(pos, false));
+            assert_eq!(app.session.clicks, counts);
+            assert!(app.desktop.is_none() && !app.can_arm());
+        }
+    }
+
+    #[test]
+    fn simulator_swipe_moves_only_the_preview_pointer() {
+        let (mut app, ctx) = demo();
+        let strip = frame(&mut app, &ctx, vec![]);
+        let from = strip.center() + vec2(180., 0.);
+        let to = from + vec2(120., -50.);
+        frame(&mut app, &ctx, press(from, true));
+        frame(&mut app, &ctx, vec![Event::PointerMoved(to)]);
+        frame(&mut app, &ctx, press(to, false));
+        assert!(app.session.pointer[0] > 0.5 && app.session.pointer[1] < 0.5);
+        assert!(app.session.preview_ready());
+        assert!(app.desktop.is_none() && !app.can_arm());
+    }
 }

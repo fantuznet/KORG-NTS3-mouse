@@ -124,7 +124,7 @@ fn fine_depth_cannot_trigger_a_new_click() {
 fn centre_reset_is_deliberate_and_can_swap() {
     let mut p = Pad::default();
     let c = Config {
-        centre_reset: true,
+        strip: crate::pad::StripMode::CentreReset,
         flip_depth: true,
         ..Config::default()
     };
@@ -149,7 +149,7 @@ fn relative_retouch_and_repeated_touch_do_not_jump() {
         feed(&mut p, c, 10, &[(102, 127), (12, 127), (13, 127)]),
         [Action::Move(Mode::Relative, [1., -1.])]
     );
-    assert!(feed(&mut p, c, 15, &[(102, 0), (102, 1), (12, 8), (13, 15)]).is_empty());
+    assert!(feed(&mut p, c, 15, &[(102, 0), (102, 127), (12, 8), (13, 15)]).is_empty());
     assert!(feed(&mut p, c, 800, &[(12, 120), (13, 120)]).is_empty());
 }
 
@@ -201,7 +201,7 @@ fn clicks_do_not_overtake_pending_movement() {
             &mut p,
             c,
             0,
-            &[(102, 1), (12, 0), (13, 127), (14, 122), (102, 0)]
+            &[(102, 127), (12, 0), (13, 127), (14, 122), (102, 0)]
         ),
         [
             Action::Move(Mode::Absolute, [0., 0.]),
@@ -248,7 +248,7 @@ fn ignores_other_channels_mute_freeze_and_fx_selection() {
         channel: 2,
         ..Config::default()
     };
-    assert!(feed(&mut p, c, 0, &[(102, 1), (12, 0), (13, 127), (14, 127)]).is_empty());
+    assert!(feed(&mut p, c, 0, &[(102, 127), (12, 0), (13, 127), (14, 127)]).is_empty());
     assert!(
         feed(
             &mut p,
