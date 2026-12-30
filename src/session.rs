@@ -9,6 +9,14 @@ const MAX_AGE: Duration = Duration::from_millis(250);
 // deadline starts at the first complete XY and never extends on a stream.
 const PAIR_WINDOW: Duration = Duration::from_millis(4);
 
+pub fn ensure_fresh(now: Instant, at: Instant) -> Result<()> {
+    ensure!(
+        now.saturating_duration_since(at) <= MAX_AGE,
+        "Delayed MIDI data. Reconnect to continue."
+    );
+    Ok(())
+}
+
 pub struct Session {
     pub pad: Pad,
     pub cfg: Config,
@@ -79,10 +87,7 @@ impl Session {
             if at <= self.since {
                 continue;
             } // queued before an arm / config change
-            ensure!(
-                now.saturating_duration_since(at) <= MAX_AGE,
-                "Delayed MIDI data. Reconnect to continue."
-            );
+            ensure_fresh(now, at)?;
             if msg == Message::Program(self.cfg.channel) {
                 bail!("Program changed. Reconnect to resume.");
             }

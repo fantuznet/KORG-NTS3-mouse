@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod desktop;
+mod hardware;
 mod input;
 mod midi;
 mod pad;
@@ -170,6 +171,19 @@ impl eframe::App for App {
 
 // Window launcher and smoke-test pattern adapted from OpenTheremin Bridge.
 fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--check-midi") {
+        ensure!(
+            args[0] == "--check-midi" && args.len() <= 2,
+            "Usage: --check-midi [seconds]"
+        );
+        let seconds = args
+            .get(1)
+            .map(|v| v.to_string_lossy().parse::<u64>())
+            .transpose()?
+            .unwrap_or(45);
+        return hardware::run(seconds);
+    }
     let smoke = std::env::args()
         .any(|a| a == "--smoke-window")
         .then(|| Rc::new(Cell::new(false)));
