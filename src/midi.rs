@@ -62,15 +62,16 @@ fn resolve<T>(selected: &Port, available: Vec<(Port, T)>) -> Result<T> {
     Ok(endpoint)
 }
 
+pub fn is_kit(name: &str) -> bool {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase()
+        .contains("nts3")
+}
+
 pub fn suggested(ports: &[Port]) -> Option<usize> {
-    let mut matches = ports.iter().enumerate().filter(|(_, p)| {
-        p.name
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect::<String>()
-            .to_ascii_lowercase()
-            .contains("nts3")
-    });
+    let mut matches = ports.iter().enumerate().filter(|(_, p)| is_kit(&p.name));
     let (index, _) = matches.next()?;
     let Some((other, _)) = matches.next() else {
         return Some(index);

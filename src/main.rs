@@ -2,8 +2,10 @@
 
 mod coordinates;
 mod desktop;
+mod fx_keys;
 mod hardware;
 mod input;
+mod layouts;
 mod mapping;
 mod midi;
 mod output;
@@ -34,6 +36,7 @@ enum Tool {
 
 struct App {
     tool: Tool,
+    physical: Option<layouts::Physical>,
     router: router::Router,
     ports: Vec<Port>,
     selected: Option<usize>,
@@ -50,6 +53,7 @@ impl App {
     fn new(smoke: Option<Rc<Cell<bool>>>) -> Self {
         let mut app = Self {
             tool: Tool::Mouse,
+            physical: None,
             router: router::Router::default(),
             ports: Vec::new(),
             selected: None,
@@ -89,7 +93,7 @@ impl App {
     }
 
     fn select_tool(&mut self, next: Tool) {
-        if self.tool == next {
+        if self.physical.is_some() || self.tool == next {
             return;
         }
         // Drop any owned button before closing the input. A DAW may need
@@ -109,6 +113,7 @@ impl App {
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
+        self.end_physical();
         self.stop();
         if self.connected.take().is_some() {
             return;
@@ -128,6 +133,7 @@ impl App {
 
     fn can_arm(&self) -> bool {
         self.tool != Tool::Midi
+            && self.keys_clear()
             && self.connected.is_some()
             && (self.session.preview_ready() || self.session.xy_ready())
             && self.desktop.is_none()
@@ -166,15 +172,24 @@ impl App {
             self.checked = now;
             self.router.check()?;
         }
-        if self.tool == Tool::Midi {
-            let now = Instant::now();
-            return self
-                .router
-                .receive(&mut self.session, now, link.inbox.drain(now)?);
+        let now = Instant::now();
+        let packets = link.inbox.drain(now)?;
+        if self.physical.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            if self.handle_keys(now, &packets)? {
+                return Ok(());
+            }
         }
-        link.inbox.pump(
+        if self.tool == Tool::Midi {
+            return self.router.receive(&mut self.session, now, packets);
+        }
+        let Some(link) = self.connected.as_ref() else {
+            return Ok(());
+        };
+        link.inbox.deliver(
             &mut self.session,
-            Instant::now(),
+            now,
+            packets,
             self.desktop.as_mut().map(|d| d as &mut dyn input::Output),
         )
     }
@@ -183,9 +198,11 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+            self.end_physical();
             self.stop();
         }
         if let Err(error) = self.pump(ctx) {
+            self.end_physical();
             self.stop();
             self.connected = None;
             self.error = Some(format!("{error:#}"));

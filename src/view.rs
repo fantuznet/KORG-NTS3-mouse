@@ -70,6 +70,9 @@ fn control(label: &str, color: Color, width: f32) -> Button<'_> {
 
 impl App {
     fn pad_hint(&mut self, ui: &mut Ui) {
+        if self.physical.is_some() {
+            return;
+        }
         if let Some((group, channel)) = self.session.other_pad() {
             let name = GROUPS[group];
             ui.horizontal_wrapped(|ui| {
@@ -119,7 +122,9 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let (label, bg, fg) = if self.router.sent().is_some() {
+                                    let (label, bg, fg) = if self.neutral() {
+                                        ("TOTAL · NEUTRAL",INK,Color::WHITE)
+                                    } else if self.router.sent().is_some() {
                                         ("FORWARDING", ORANGE, INK)
                                     } else if self.tool == Tool::Midi && online {
                                         ("MONITORING", MINT, INK)
@@ -149,18 +154,7 @@ impl App {
                             );
                         });
                         ui.add_space(5.);
-                        let mut tool = self.tool;
-                        ui.horizontal(|ui| {
-                            ui.label(small("MODE"));
-                            ui.selectable_value(&mut tool, Tool::Mouse, "Mouse");
-                            ui.selectable_value(&mut tool, Tool::Draw, "Draw");
-                            ui.selectable_value(&mut tool, Tool::Midi, "MIDI");
-                        });
-                        if tool != self.tool {
-                            self.select_tool(tool);
-                            ctx.request_repaint();
-                            return;
-                        }
+                        if self.layout_row(ui) { ctx.request_repaint(); return; }
                         ui.add_space(3.);
                         ui.horizontal(|ui| {
                             let name = self
@@ -208,8 +202,13 @@ impl App {
                                 .clicked()
                             {
                                 self.connect(ctx);
+                                ctx.request_repaint();
                             }
                         });
+                        if self.neutral() {
+                            self.key_guide(ui);
+                            return;
+                        }
                         if self.connected.is_some() {
                             self.pad_hint(ui);
                         }
@@ -248,8 +247,12 @@ impl App {
                             let cfg = &mut self.session.cfg;
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(small("POINTER"));
-                                ui.selectable_value(&mut cfg.mode, Mode::Relative, "Relative");
-                                ui.selectable_value(&mut cfg.mode, Mode::Absolute, "Absolute");
+                                if self.physical.is_none() {
+                                    ui.selectable_value(&mut cfg.mode, Mode::Relative, "Relative");
+                                    ui.selectable_value(&mut cfg.mode, Mode::Absolute, "Absolute");
+                                } else {
+                                    ui.label(if cfg.mode==Mode::Relative {"Relative"}else{"Absolute"});
+                                }
                                 ui.add_space(7.);
                                 if cfg.mode == Mode::Relative {
                                     ui.label("Speed");
@@ -266,6 +269,9 @@ impl App {
                                 );
                             });
                             ui.horizontal(|ui| {
+                                if self.physical.is_some(){
+                                    ui.label(small(format!("TOTAL FX    CH {}",cfg.channel)));
+                                } else {
                                 ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
                                 egui::ComboBox::from_id_salt("group")
                                     .selected_text(GROUPS[cfg.group])
@@ -284,6 +290,7 @@ impl App {
                                             ui.selectable_value(&mut cfg.channel, i, i.to_string());
                                         }
                                     });
+                                }
                                 ui.checkbox(&mut cfg.flip_y, "Flip Y");
                                 if !cfg.draw {
                                     ui.checkbox(&mut cfg.flip_depth, "Swap clicks");
@@ -332,7 +339,9 @@ impl App {
                             {
                                 self.toggle();
                             }
-                            let hint = if self.session.pad.interrupted {
+                            let hint = if !self.keys_clear() {
+                                "Release the FX button and pause before starting."
+                            } else if self.session.pad.interrupted {
                                 "Stroke paused for safety. Lift completely before drawing again."
                             } else if live && self.session.cfg.draw {
                                 "Left press on touch. Lift to release. Esc stops here."
@@ -381,6 +390,112 @@ impl App {
             });
     }
 
+    fn layout_row(&mut self, ui: &mut Ui) -> bool {
+        if let Some(p) = &self.physical {
+            let name = p
+                .slot
+                .map(|i| crate::layouts::NAMES[i])
+                .unwrap_or("Total · Neutral");
+            let exit = ui
+                .horizontal(|ui| {
+                    ui.label(small("PHYSICAL FX"));
+                    ui.strong(name);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.button("Exit FX layouts").clicked()
+                    })
+                    .inner
+                })
+                .inner;
+            if exit {
+                self.end_physical();
+            }
+            return exit;
+        }
+        let mut tool = self.tool;
+        let mut check = false;
+        ui.horizontal(|ui|{
+            ui.label(small("MODE"));
+            ui.selectable_value(&mut tool, Tool::Mouse, "Mouse");
+            ui.selectable_value(&mut tool, Tool::Draw, "Draw");
+            ui.selectable_value(&mut tool, Tool::Midi, "MIDI");
+            if self.connected.as_ref().is_some_and(|c|crate::midi::is_kit(&c.port.name)) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    check=ui.add_enabled(self.desktop.is_none() && self.router.sent().is_none(),
+                        Button::new("Check FX buttons")).on_hover_text("Stop live output first. Test whether each physical FX key sends a distinct MIDI control.").clicked();
+                });
+            }
+        });
+        if check {
+            self.begin_physical(Instant::now());
+            return true;
+        }
+        if tool != self.tool {
+            self.select_tool(tool);
+            return true;
+        }
+        false
+    }
+
+    fn key_guide(&mut self, ui: &mut Ui) {
+        let Some(p) = &self.physical else { return };
+        ui.add_space(10.);
+        let failed = p.keys.failure().is_some();
+        let ready = p.keys.ready();
+        Frame::new()
+            .fill(INK)
+            .corner_radius(10)
+            .inner_margin(16)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!(
+                        "PHYSICAL FX CHECK    /    CH {}",
+                        self.session.cfg.channel
+                    ))
+                    .color(MINT)
+                    .size(12.)
+                    .strong(),
+                );
+                ui.add_space(6.);
+                ui.label(
+                    RichText::new(p.keys.prompt(Instant::now()))
+                        .size(18.)
+                        .strong()
+                        .color(if failed { ORANGE } else { Color::WHITE }),
+                );
+                ui.add_space(5.);
+                let hint = if ready {
+                    "Select with a physical button. Each layout opens in preview."
+                } else if failed {
+                    "Layouts remain locked. Some kits send only pad movements over USB."
+                } else {
+                    "Mute audio. Tap only the requested button. Keep the pad, strip and knob clear."
+                };
+                ui.label(RichText::new(hint).color(Color::WHITE));
+            });
+        ui.add_space(10.);
+        ui.label(small("LAYOUTS   /   PHYSICAL BUTTONS ONLY"));
+        for (name, detail) in crate::layouts::NAMES.iter().zip([
+            "Move from the current pointer position.",
+            "Map the pad to the main display.",
+            "Touch to draw, lift to release.",
+            "Monitor controls or choose a MIDI destination.",
+        ]) {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_sized(
+                    [137., 25.],
+                    egui::Label::new(RichText::new(*name).strong()).halign(egui::Align::Min),
+                );
+                ui.label(detail);
+            });
+        }
+        ui.separator();
+        ui.label("Two matching passes unlock the layouts for this connection only. The app stays in Total until a fresh press.");
+        if failed && ui.button("Try again").clicked() {
+            self.begin_physical(Instant::now());
+        }
+    }
+
     fn monitor_panel(&self, ui: &mut Ui) {
         ui.collapsing("MIDI monitor", |ui| {
             ui.horizontal(|ui| {
@@ -405,6 +520,7 @@ impl App {
 
     fn midi_panel(&mut self, ui: &mut Ui) {
         let forwarding = self.router.sent().is_some();
+        let keys_clear = self.keys_clear();
         ui.separator();
         if self.connected.is_none() {
             ui.label(
@@ -419,6 +535,10 @@ impl App {
         let router = &mut self.router;
         ui.add_enabled_ui(!forwarding, |ui| {
             ui.horizontal_wrapped(|ui| {
+                if self.physical.is_some() {
+                    ui.label(small(format!("TOTAL FX    CH {}",cfg.channel)));
+                    return;
+                }
                 ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
                 egui::ComboBox::from_id_salt("midi-group")
                     .selected_text(GROUPS[cfg.group])
@@ -544,7 +664,7 @@ impl App {
             } else {
                 if ui
                     .add_enabled(
-                        safe == Some(true) && validation.is_none(),
+                        keys_clear && safe == Some(true) && validation.is_none(),
                         control("Start forwarding", GREEN, 164.),
                     )
                     .clicked()

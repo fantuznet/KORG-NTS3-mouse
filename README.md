@@ -36,6 +36,48 @@ Mouse and Draw listen without sending MIDI. Only **Start forwarding** in
 MIDI mode opens an output. Touching the instrument can still change audio.
 Avoid routing recorded or automated MIDI into a live mouse or drawing session.
 
+## Check the physical FX buttons
+
+**The tested NTS-3 did not send separate FX button messages.** On Windows,
+two pad touches marked the start and end of a test with two passes over
+FX1–4 and one press of PERFORM. Both USB inputs were monitored. Only MIDI
+clock arrived between the first lift and the next touch. In this case use
+the ordinary Mouse, Draw and MIDI controls. Changing the CC group only
+changes which pad messages the app listens for.
+
+To check a different setup, connect an NTS-3 input, confirm the channel,
+stop any live output and choose **Check FX buttons**. Mute the audio and
+keep the pad, FX DEPTH and knob clear. Wait one second, then tap and release
+the requested key once per prompt. Follow FX1 through FX4 twice. Allow a
+quarter second between taps and half a second after the last tap. If a
+prompt gets no distinct signal within eight seconds, the layouts stay locked.
+Choose **Try again** or **Exit FX layouts**.
+
+Two matching passes leave the app in **Total · Neutral** with output off.
+Only a fresh physical key press can choose a layout. The pad continues to
+use **Total FX** on the selected channel for all four layouts.
+
+| Physical key | Layout |
+| --- | --- |
+| FX1 | Relative mouse |
+| FX2 | Absolute mouse |
+| FX3 | Draw with absolute positioning |
+| FX4 | MIDI monitor with optional forwarding |
+
+Each change stops the previous output and starts in preview. Enable the
+mouse or start forwarding separately. If a key reports releases, tap the
+selected key again to return to neutral. For press-only keys, use another
+key before repeating one, including after the last FX4 in the check.
+**Exit FX layouts**, **Esc** with the app focused, or disconnecting
+forgets the mapping. There are no keyboard shortcuts for selecting layouts.
+
+The check accepts four distinct CC numbers from 3, 9, 35, 41, 70–79 and
+85–89 with value 127 on press and an optional matching 0 on release. This
+is a conservative filter tested with simulated button messages. It makes
+no assumption that a stock kit sends them. Pad, strip, effect on/off,
+freeze, NRPN, notes and clock cannot select layouts. A program change on
+the monitored channel ends the check.
+
 ## Draw
 
 Select **Draw**, choose **Absolute** and try a stroke in preview. Touching
