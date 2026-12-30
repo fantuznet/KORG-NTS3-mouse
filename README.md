@@ -7,18 +7,23 @@ identifies the NTS-3 as a MIDI device. No firmware change is needed.
 ![Windows simulator showing the FX DEPTH click zones to the left of the XY pad](docs/preview.png)
 
 **Prototype** · The [KORG MIDI implementation chart](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=34)
-documents these controls. The strip's behaviour on lift, repeated taps, axis
-direction and the exact order of messages still need a physical NTS-3 check.
+documents these controls. A physical kit on Windows 11 confirmed pad motion,
+lift and both axis directions. Test the strip in preview before enabling clicks.
 
 ## Try it
 
 1. Launch the app. Drag on the simulated pad or tap the strip to watch the
    pointer and click counts. The simulator has no desktop output.
 2. Connect the NTS-3 via a USB data cable, press **Refresh**, select its MIDI
-   input and press **Connect**. This opens a preview. If another program has
-   the port open exclusively, close its input first.
+   input and press **Connect**. Windows MIDI Services can expose two inputs
+   with one interface ID. On the tested kit, **MIDIIN2 (NTS-3 kaoss pad kit)**
+   carried the gestures. The app suggests that port for the known pair and
+   checks both the ID and name when connecting. This opens a preview.
+   If another program has the port open exclusively, close its input first.
 3. Match **Channel** to the NTS-3 global `CHn` setting. Start with **Total FX**.
-   Slide across the XY pad and lift. If nothing moves, expand **MIDI monitor**
+   Slide diagonally across the XY pad and lift. If **XY PREVIEW** appears,
+   pause for a quarter second to unlock **Enable mouse**.
+   If nothing moves, expand **MIDI monitor**
    and compare the channel and CC numbers with the table below. Try the
    corresponding FX slot. Only one group controls the pointer at a time.
 4. Verify direction with **Flip Y** and **Swap clicks**. Each change resets
@@ -45,9 +50,24 @@ The coloured dot represents motion in a virtual display, independent of the
 actual cursor. A white ring shows the finger position. Counts and the monitor
 are local to the current session.
 
+### If the kit sends positions without touch messages
+
+Some sessions send CC12 and CC13 but no CC102. **XY PREVIEW** shows the
+reported position directly. Swipe diagonally so both axes change, then pause
+for 250 ms. Verification needs three distinct coarse values spanning at least
+eight steps on each axis in one stroke. Clock, fine-value jitter and the depth
+strip cannot verify a gesture. Only pressing **Enable mouse** starts control.
+
+In this mode the app uses coarse coordinates and treats a pause as a lift.
+It needs a fresh pair of coordinates to start each stroke. If touch messages
+return, the normal touch and release checks take priority. If the dot snaps
+back when you lift, try **Off** for FX DEPTH and check the kit's HOLD state
+before enabling control. The [owner's manual](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=16)
+describes HOLD on page 16 and touch sensor calibration on page 28.
+
 **Tap** uses the first coarse depth value after at least 200 ms of quiet.
 Moving through both zones in one continuous burst will not click twice.
-The MIDI chart lists no separate depth release. Zero is a valid low value.
+Ordinary depth messages have no separate release. Zero is a valid low value.
 A held strip that goes silent and sends a new value later can look like
 another tap. Repeating the exact same value may produce no MIDI message.
 
@@ -127,7 +147,39 @@ before sharing. The trace contains no device name, note data or wall-clock
 timestamps. See the [fixture guide](tests/fixtures/README.md) for replay
 tests. No recorded messages are ever sent to your desktop.
 
-## Hardware check before release
+## Automated hardware check
+
+Run `cargo run --locked --release -- --check-midi 45` with one NTS-3 connected.
+For the Windows build, run `Check MIDI.cmd` or use
+`./nts3-mouse.exe --check-midi 45 2>&1 | Out-Host` in PowerShell.
+On macOS or Linux pass `--check-midi 45` to the executable in a terminal.
+The duration can be 2–300 seconds and defaults to 45. Disconnect the GUI's
+MIDI input first. Keep audio at a safe level as the kit still controls effects.
+
+1. Use channel 1 and Total FX. Swipe across most of the pad from left to
+   right and lift, then from bottom to top and lift.
+2. Touch the lower, upper, lower and upper FX DEPTH regions. Lift completely
+   and wait at least half a second each time. Vary the point of contact a little.
+3. The check counts the two directed swipes and separate low and high bursts.
+   A slide across the boundary may increment a virtual Tap counter but cannot
+   qualify as an isolated tap. Clock alone confirms traffic only.
+
+The checker reports coordinate-only verification separately. The full
+hardware test requires explicit touch and release events.
+It runs the relative and absolute mappers in memory, releases and
+reopens the input and exits successfully only after both swipes and four
+consecutive isolated bursts in the requested order. A sweep resets the tap
+sequence. An incomplete check returns a nonzero status.
+It opens no desktop controller or MIDI output and writes no trace file.
+
+On one Windows 11 system, CC102 bracketed both XY swipes and CC14/46
+reported depth. Some taps produced no distinct burst. The
+[MIDI implementation](https://www.korg.com/us/support/download/manual/0/934/5270/)
+also documents a separate FX DEPTH touch signal via NRPN 0:1. NRPN is off
+by default and the mapper currently uses ordinary CC messages. If the
+check cannot confirm individual taps, use **Off** for movement only.
+
+## Additional hardware checks before release
 
 - With mouse control off, move a finger horizontally, then vertically. Check
   for touch-on and touch-off, both coarse axes and any fine values.

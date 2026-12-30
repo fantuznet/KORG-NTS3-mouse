@@ -61,7 +61,7 @@ jobs:
           Get-Content -LiteralPath $errFile
           if ($p.ExitCode -ne 0) { throw "Preview exited with code $($p.ExitCode)" }
           if (-not (Test-Path -LiteralPath nts3-preview.png)) { throw 'Missing preview image' }
-          Compress-Archive -Path target\release\nts3-mouse.exe,README.md,LICENSE,docs -DestinationPath nts3-mouse-windows-x64.zip
+          Compress-Archive -Path target\release\nts3-mouse.exe,'scripts/Check MIDI.cmd',README.md,LICENSE,docs -DestinationPath nts3-mouse-windows-x64.zip
       - name: Check Linux preview and package
         if: runner.os == 'Linux'
         run: |

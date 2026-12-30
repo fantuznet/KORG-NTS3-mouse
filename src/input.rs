@@ -20,6 +20,7 @@ struct Health {
     opened: Instant,
     // Zero until an FE byte has actually arrived. Some drivers filter FE.
     last_signal: AtomicU64,
+    clock_ticks: AtomicU64,
     timed_out: AtomicBool,
     closed: AtomicBool,
     overflow: AtomicBool,
@@ -64,6 +65,7 @@ pub fn channel(opened: Instant) -> (Capture, Inbox) {
     let health = Arc::new(Health {
         opened,
         last_signal: 0.into(),
+        clock_ticks: 0.into(),
         timed_out: false.into(),
         closed: false.into(),
         overflow: false.into(),
@@ -89,6 +91,9 @@ impl Capture {
     pub fn receive(&self, at: Instant, bytes: &[u8]) -> bool {
         if bytes.is_empty() {
             return false;
+        }
+        if bytes == [0xf8] {
+            self.health.clock_ticks.fetch_add(1, Ordering::Relaxed);
         }
         let last = self.health.last_signal.load(Ordering::Acquire);
         if last != 0 || bytes == [0xfe] {
@@ -116,6 +121,10 @@ pub trait Output {
 }
 
 impl Inbox {
+    pub fn clock_ticks(&self) -> u64 {
+        self.health.clock_ticks.load(Ordering::Relaxed)
+    }
+
     pub fn poll_interval(&self) -> Duration {
         if self.health.last_signal.load(Ordering::Acquire) != 0 {
             Duration::from_millis(200)
@@ -124,17 +133,8 @@ impl Inbox {
         }
     }
 
-    pub fn pump(
-        &self,
-        session: &mut Session,
-        now: Instant,
-        output: Option<&mut dyn Output>,
-    ) -> Result<()> {
+    pub fn drain(&self, now: Instant) -> Result<Vec<Packet>> {
         self.health.check(now)?;
-        ensure!(
-            output.is_none() || now.saturating_duration_since(session.last_used) < IDLE,
-            "Mouse stopped after five minutes of inactivity."
-        );
         let mut packets = Vec::new();
         for _ in 0..CAPACITY {
             match self.rx.try_recv() {
@@ -145,7 +145,21 @@ impl Inbox {
                 }
             }
         }
-        let actions = session.batch(now, packets)?;
+        self.health.check(now)?;
+        Ok(packets)
+    }
+
+    pub fn pump(
+        &self,
+        session: &mut Session,
+        now: Instant,
+        output: Option<&mut dyn Output>,
+    ) -> Result<()> {
+        ensure!(
+            output.is_none() || now.saturating_duration_since(session.last_used) < IDLE,
+            "Mouse stopped after five minutes of inactivity."
+        );
+        let actions = session.batch(now, self.drain(now)?)?;
         self.health.check(now)?;
         if let Some(sink) = output {
             for action in actions {

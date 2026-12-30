@@ -395,3 +395,152 @@ proptest! {
         prop_assert!(r.sink.0.len()<=1);
     }
 }
+
+mod coordinate_input {
+    use super::*;
+
+    const STROKE: [(u64, u8, u8); 3] = [(20, 20, 30), (40, 40, 45), (60, 70, 60)];
+
+    fn pair(r: &mut Rig, ms: u64, x: u8, y: u8) {
+        r.receive(ms, &[0xb0, 12, x]);
+        r.receive(ms, &[0xb0, 13, y]);
+        r.poll(ms + 5).unwrap();
+    }
+
+    fn verified_preview() -> Rig {
+        let mut r = Rig::new(Config::default());
+        for (ms, x, y) in STROKE {
+            pair(&mut r, ms, x, y);
+        }
+        let [x, y] = r.session.preview_pointer();
+        assert!((x - 70. / 127.).abs() < 0.01 && (y - (1. - 60. / 127.)).abs() < 0.01);
+        r.poll(300).unwrap();
+        assert!(!r.session.xy_ready());
+        r.poll(360).unwrap();
+        assert!(r.session.xy_ready());
+        assert_eq!(r.session.pointer, [0.5, 0.5]);
+        assert!(r.sink.0.is_empty());
+        r
+    }
+
+    #[test]
+    fn verified_coordinates_still_need_explicit_activation() {
+        let mut r = verified_preview();
+        pair(&mut r, 400, 10, 20);
+        pair(&mut r, 420, 80, 40);
+        assert_eq!(r.session.pointer, [0.5, 0.5]);
+        assert!(r.sink.0.is_empty());
+    }
+
+    #[test]
+    fn both_coarse_axes_must_vary_on_the_same_channel_in_one_stroke() {
+        for (name, status, ys, spacing) in [
+            ("fine only", 0xb0, [None; 3], 1),
+            ("missing Y", 0xb0, [None; 3], 1),
+            ("wrong channel", 0xb1, [Some(30), Some(45), Some(60)], 1),
+            ("stationary Y", 0xb0, [Some(30); 3], 1),
+            ("small range", 0xb0, [Some(30), Some(33), Some(37)], 1),
+            ("two values", 0xb0, [Some(30), Some(45), Some(45)], 1),
+            ("long gaps", 0xb0, [Some(30), Some(45), Some(60)], 40),
+        ] {
+            let mut r = Rig::new(Config::default());
+            for ((ms, x, y), coarse_y) in STROKE.into_iter().zip(ys) {
+                let at = ms * spacing;
+                r.receive(at, &[0xf8]);
+                r.receive(at, &[0xb0, 44, x]);
+                r.receive(at, &[0xb0, 45, y]);
+                if name != "fine only" {
+                    r.receive(at, &[0xb0, 12, x]);
+                }
+                if let Some(v) = coarse_y {
+                    r.receive(at, &[status, 13, v]);
+                }
+                r.poll(at + 5).unwrap();
+            }
+            r.poll(60 * spacing + 300).unwrap();
+            assert!(!r.session.xy_ready(), "{name}");
+            assert!(r.sink.0.is_empty());
+        }
+    }
+
+    #[test]
+    fn armed_coordinates_need_fresh_anchors_and_ignore_fine_jitter() {
+        let mut r = verified_preview();
+        r.session.arm_xy(r.base + Duration::from_millis(380));
+        pair(&mut r, 400, 20, 30);
+        assert!(r.sink.0.is_empty());
+        pair(&mut r, 420, 40, 45);
+        pair(&mut r, 440, 70, 60);
+        let mut total = [0., 0.];
+        for action in r.sink.0.drain(..) {
+            let Action::Move(Mode::Relative, [dx, dy]) = action else {
+                panic!("Unexpected output {action:?}");
+            };
+            total[0] += dx;
+            total[1] += dy;
+        }
+        assert!(total[0] > 0. && total[1] < 0.);
+        r.receive(460, &[0xb0, 44, 127]);
+        r.receive(460, &[0xb0, 45, 127]);
+        r.poll(465).unwrap();
+        assert!(r.sink.0.is_empty());
+        pair(&mut r, 1200, 5, 120);
+        assert!(r.sink.0.is_empty());
+    }
+
+    #[test]
+    fn touch_messages_preclude_coordinate_only_proof() {
+        for touch in [0, 64, 127] {
+            let mut r = Rig::new(Config::default());
+            r.receive(1, &[0xb0, 102, touch]);
+            for (ms, x, y) in STROKE {
+                pair(&mut r, ms, x, y);
+            }
+            if touch == 127 {
+                r.receive(80, &[0xb0, 102, 0]);
+                r.poll(85).unwrap();
+                assert!(r.session.preview_ready() && !r.sink.0.is_empty());
+            }
+            r.poll(380).unwrap();
+            assert!(!r.session.xy_ready());
+        }
+    }
+
+    #[test]
+    fn real_touch_takes_over_live_xy_and_fine_noise_cannot_keep_it_moving() {
+        let mut r = verified_preview();
+        r.session.arm_xy(r.base + Duration::from_millis(380));
+        pair(&mut r, 400, 20, 30);
+        r.receive(430, &[0xb0, 102, 127]);
+        pair(&mut r, 440, 20, 30);
+        assert!(!r.session.xy.live);
+        assert!(r.session.pad.down);
+        assert!(r.sink.0.is_empty());
+        r.receive(460, &[0xb0, 102, 0]);
+        r.poll(470).unwrap();
+        assert!(r.session.preview_ready());
+        for (ms, x, y) in STROKE {
+            pair(&mut r, ms + 500, x, y);
+        }
+        r.poll(880).unwrap();
+        assert!(r.sink.0.is_empty() && !r.session.xy_ready());
+    }
+
+    #[test]
+    fn coordinate_only_absolute_rearm_discards_preview_and_queued_data() {
+        let mut r = verified_preview();
+        r.session.cfg.mode = Mode::Absolute;
+        r.receive(370, &[0xb0, 14, 10]);
+        r.session.arm_xy(r.base + Duration::from_millis(380));
+        pair(&mut r, 400, 30, 60);
+        assert!(r.sink.0.is_empty());
+        pair(&mut r, 430, 65, 90);
+        assert!(
+            matches!(r.sink.0.last(),Some(Action::Move(Mode::Absolute, [x,y]))
+            if (*x-65./127.).abs()<0.001 && (*y-37./127.).abs()<0.001)
+        );
+        assert_eq!(r.session.clicks, [0; 2]);
+        r.session.reset();
+        assert!(!r.session.xy.live && !r.session.xy_ready());
+    }
+}

@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod coordinates;
 mod desktop;
+mod hardware;
 mod input;
 mod midi;
 mod pad;
@@ -90,20 +92,27 @@ impl App {
     }
 
     fn can_arm(&self) -> bool {
-        self.connected.is_some() && self.session.preview_ready() && self.desktop.is_none()
+        self.connected.is_some()
+            && (self.session.preview_ready() || self.session.xy_ready())
+            && self.desktop.is_none()
     }
 
     fn toggle(&mut self) {
-        let start = self.can_arm();
-        self.stop();
-        if start {
-            match Desktop::open() {
-                Ok(desktop) => {
+        if !self.can_arm() {
+            self.stop();
+            return;
+        }
+        match Desktop::open() {
+            Ok(desktop) => {
+                if self.session.xy_ready() {
+                    self.session.arm_xy(Instant::now());
+                } else {
                     self.session.reset();
-                    self.desktop = Some(desktop);
                 }
-                Err(e) => self.error = Some(format!("{e:#}")),
+                self.desktop = Some(desktop);
+                self.error = None;
             }
+            Err(e) => self.error = Some(format!("{e:#}")),
         }
     }
 
@@ -170,6 +179,19 @@ impl eframe::App for App {
 
 // Window launcher and smoke-test pattern adapted from OpenTheremin Bridge.
 fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--check-midi") {
+        ensure!(
+            args[0] == "--check-midi" && args.len() <= 2,
+            "Usage: --check-midi [seconds]"
+        );
+        let seconds = args
+            .get(1)
+            .map(|v| v.to_string_lossy().parse::<u64>())
+            .transpose()?
+            .unwrap_or(45);
+        return hardware::run(seconds);
+    }
     let smoke = std::env::args()
         .any(|a| a == "--smoke-window")
         .then(|| Rc::new(Cell::new(false)));

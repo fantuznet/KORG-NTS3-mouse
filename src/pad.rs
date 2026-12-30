@@ -3,7 +3,7 @@
 
 const PRE_TOUCH_MS: u64 = 40;
 const PAUSE_MS: u64 = 500;
-const DEPTH_GAP_MS: u64 = 200;
+pub const DEPTH_GAP_MS: u64 = 200;
 pub const GROUPS: [&str; 5] = ["Total FX", "FX 1", "FX 2", "FX 3", "FX 4"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
