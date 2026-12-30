@@ -1,3 +1,4 @@
+use crate::coordinates::Coordinates;
 use crate::pad::{Action, Click, Config, Message, Mode, Pad};
 use anyhow::{Result, bail, ensure};
 use std::collections::VecDeque;
@@ -18,6 +19,7 @@ pub fn ensure_fresh(now: Instant, at: Instant) -> Result<()> {
 }
 
 pub struct Session {
+    pub xy: Coordinates,
     pub pad: Pad,
     pub cfg: Config,
     pub pointer: [f32; 2],
@@ -31,6 +33,7 @@ pub struct Session {
 impl Session {
     pub fn new(cfg: Config, since: Instant) -> Self {
         Self {
+            xy: Coordinates::default(),
             pad: Pad::default(),
             cfg,
             pointer: [0.5, 0.5],
@@ -50,6 +53,24 @@ impl Session {
         self.pad.seen_stroke && !self.pad.down
     }
 
+    pub fn xy_ready(&self) -> bool {
+        self.xy.ready()
+    }
+
+    pub fn preview_pointer(&self) -> [f32; 2] {
+        if self.xy.live {
+            self.pointer
+        } else {
+            self.xy.preview.unwrap_or(self.pointer)
+        }
+    }
+
+    pub fn arm_xy(&mut self, now: Instant) {
+        let verified = self.xy_ready();
+        *self = Self::new(self.cfg, now);
+        self.xy.live = verified;
+    }
+
     pub fn trace_csv(&self) -> String {
         use std::fmt::Write as _;
         let mut csv = String::from("elapsed_ms,channel,cc,value\n");
@@ -62,9 +83,13 @@ impl Session {
     pub fn flush_delay(&self, now: Instant) -> Option<Duration> {
         self.pending_since
             .map(|first| PAIR_WINDOW.saturating_sub(now.saturating_duration_since(first)))
+            .into_iter()
+            .chain(self.xy.delay(now))
+            .min()
     }
 
     fn flush_due(&mut self, at: Instant, out: &mut Vec<Action>) -> Result<()> {
+        self.xy.settle(at);
         if let Some(first) = self.pending_since {
             let age = at.saturating_duration_since(first);
             ensure!(age <= MAX_AGE, "Stale pointer data. Reconnect to continue.");
@@ -99,6 +124,7 @@ impl Session {
                 }
                 self.monitor.push_back((elapsed, ch, cc, value));
             }
+            self.xy.observe(self.cfg, at, msg, &mut out);
             self.pad.input(self.cfg, elapsed, msg, &mut out);
             if self.pad.pending_xy() {
                 self.pending_since.get_or_insert(at);

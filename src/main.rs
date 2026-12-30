@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod coordinates;
 mod desktop;
 mod hardware;
 mod input;
@@ -91,20 +92,27 @@ impl App {
     }
 
     fn can_arm(&self) -> bool {
-        self.connected.is_some() && self.session.preview_ready() && self.desktop.is_none()
+        self.connected.is_some()
+            && (self.session.preview_ready() || self.session.xy_ready())
+            && self.desktop.is_none()
     }
 
     fn toggle(&mut self) {
-        let start = self.can_arm();
-        self.stop();
-        if start {
-            match Desktop::open() {
-                Ok(desktop) => {
+        if !self.can_arm() {
+            self.stop();
+            return;
+        }
+        match Desktop::open() {
+            Ok(desktop) => {
+                if self.session.xy_ready() {
+                    self.session.arm_xy(Instant::now());
+                } else {
                     self.session.reset();
-                    self.desktop = Some(desktop);
                 }
-                Err(e) => self.error = Some(format!("{e:#}")),
+                self.desktop = Some(desktop);
+                self.error = None;
             }
+            Err(e) => self.error = Some(format!("{e:#}")),
         }
     }
 

@@ -104,6 +104,8 @@ impl App {
                                 |ui| {
                                     let (label, bg, fg) = if live {
                                         ("MOUSE ON", DANGER, Color::WHITE)
+                                    } else if online && self.session.xy.preview.is_some() {
+                                        ("XY PREVIEW", MINT, INK)
                                     } else if online {
                                         ("MIDI PREVIEW", MINT, INK)
                                     } else {
@@ -267,12 +269,22 @@ impl App {
                             {
                                 self.toggle();
                             }
-                            let hint = if live {
+                            let hint = if live && self.session.xy.live {
+                                "XY tracking. Pause to reposition. Esc stops control here."
+                            } else if live {
                                 "Esc stops control while this window is focused."
                             } else if !online {
                                 "Preview only. Connect an NTS-3 to enable the mouse."
+                            } else if self.session.xy_ready() {
+                                "XY verified without a touch signal. Pause to reposition."
+                            } else if self.session.pad.down {
+                                "Lift your finger to finish the preview. Check HOLD if it stays down."
+                            } else if self.session.xy.preview.is_some() {
+                                "No touch signal. Swipe diagonally, then pause briefly."
+                            } else if self.session.monitor.is_empty() {
+                                "Waiting for pad data. On Windows, try MIDIIN2."
                             } else if !self.can_arm() {
-                                "Slide on the XY pad and lift to verify the input."
+                                "Move both axes and lift. Check Source and Channel."
                             } else if self.session.cfg.strip==StripMode::Off {
                                 "Preview ready. Only the pointer will move."
                             } else {
@@ -416,6 +428,8 @@ impl App {
         }
         let caption = if demo {
             "XY  /  SIMULATOR"
+        } else if self.session.xy.live || self.session.xy.preview.is_some() {
+            "XY  /  COORDINATES"
         } else {
             "XY  /  MIDI"
         };
@@ -426,7 +440,7 @@ impl App {
             FontId::monospace(12.),
             Color::from_rgb(182, 199, 209),
         );
-        let [x, y] = self.session.pointer;
+        let [x, y] = self.session.preview_pointer();
         let cursor = at(xy.shrink(14.), [x, y]);
         let color = if self.desktop.is_some() { ORANGE } else { MINT };
         p.circle_stroke(cursor, 12., Stroke::new(1.5_f32, color));
@@ -501,6 +515,36 @@ mod simulator {
             Instant::now() - std::time::Duration::from_secs(1),
         );
         (app, ctx)
+    }
+
+    #[test]
+    fn coordinate_only_input_moves_the_rendered_marker_without_unlocking_the_simulator() {
+        let (mut app, ctx) = demo();
+        let now = Instant::now();
+        let draw = |app: &mut App| {
+            let output = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.surface(ui));
+            });
+            output
+                .shapes
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    egui::Shape::Circle(c) if c.fill == MINT && c.radius == 5.0 => Some(c.center),
+                    _ => None,
+                })
+                .expect("visible pointer dot")
+        };
+        let centre = draw(&mut app);
+        let data = [(12, 40), (13, 55), (12, 70), (13, 80), (12, 110), (13, 110)];
+        let events = data.map(|(cc, value)| (now, Message::Cc { ch: 1, cc, value }));
+        assert!(app.session.batch(now, events).unwrap().is_empty());
+        let moved = draw(&mut app);
+        assert!(moved.x > centre.x && moved.y < centre.y);
+        app.session
+            .batch(now + std::time::Duration::from_millis(300), [])
+            .unwrap();
+        assert!(app.session.xy_ready());
+        assert!(!app.can_arm());
     }
 
     #[test]

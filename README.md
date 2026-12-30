@@ -21,7 +21,9 @@ lift and both axis directions. Test the strip in preview before enabling clicks.
    checks both the ID and name when connecting. This opens a preview.
    If another program has the port open exclusively, close its input first.
 3. Match **Channel** to the NTS-3 global `CHn` setting. Start with **Total FX**.
-   Slide across the XY pad and lift. If nothing moves, expand **MIDI monitor**
+   Slide diagonally across the XY pad and lift. If **XY PREVIEW** appears,
+   pause for a quarter second to unlock **Enable mouse**.
+   If nothing moves, expand **MIDI monitor**
    and compare the channel and CC numbers with the table below. Try the
    corresponding FX slot. Only one group controls the pointer at a time.
 4. Verify direction with **Flip Y** and **Swap clicks**. Each change resets
@@ -47,6 +49,21 @@ recorded or automated MIDI into a live mouse session.
 The coloured dot represents motion in a virtual display, independent of the
 actual cursor. A white ring shows the finger position. Counts and the monitor
 are local to the current session.
+
+### If the kit sends positions without touch messages
+
+Some sessions send CC12 and CC13 but no CC102. **XY PREVIEW** shows the
+reported position directly. Swipe diagonally so both axes change, then pause
+for 250 ms. Verification needs three distinct coarse values spanning at least
+eight steps on each axis in one stroke. Clock, fine-value jitter and the depth
+strip cannot verify a gesture. Only pressing **Enable mouse** starts control.
+
+In this mode the app uses coarse coordinates and treats a pause as a lift.
+It needs a fresh pair of coordinates to start each stroke. If touch messages
+return, the normal touch and release checks take priority. If the dot snaps
+back when you lift, try **Off** for FX DEPTH and check the kit's HOLD state
+before enabling control. The [owner's manual](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=16)
+describes HOLD on page 16 and touch sensor calibration on page 28.
 
 **Tap** uses the first coarse depth value after at least 200 ms of quiet.
 Moving through both zones in one continuous burst will not click twice.
@@ -147,7 +164,9 @@ MIDI input first. Keep audio at a safe level as the kit still controls effects.
    A slide across the boundary may increment a virtual Tap counter but cannot
    qualify as an isolated tap. Clock alone confirms traffic only.
 
-The check runs the relative and absolute mappers in memory, releases and
+The checker reports coordinate-only verification separately. The full
+hardware test requires explicit touch and release events.
+It runs the relative and absolute mappers in memory, releases and
 reopens the input and exits successfully only after both swipes and four
 consecutive isolated bursts in the requested order. A sweep resets the tap
 sequence. An incomplete check returns a nonzero status.
