@@ -1,0 +1,21 @@
+[package]
+name = "nts3-mouse"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A switchable USB MIDI mouse adapter for the KORG NTS-3 KAOSS PAD kit"
+repository = "https://github.com/fantuznet/KORG-NTS3-mouse"
+publish = false
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+enigo = "0.6.1"
+midir = "0.11.2"
+png = "0.18"
+
+[profile.release]
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"

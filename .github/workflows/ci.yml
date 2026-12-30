@@ -1,0 +1,80 @@
+name: Desktop adapter
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, runner: windows-2025, package: windows-x64 }
+          - { name: Linux, runner: ubuntu-24.04, package: linux-x64 }
+          - { name: macOS, runner: macos-26-intel, package: macos-universal }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ALSA, graphics and isolated display support
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev \
+            xvfb xauth libegl1 libgl1 libgl1-mesa-dri libxcursor1 libxi6 libx11-xcb1 libxkbcommon-x11-0
+      - name: Rust and checks
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --locked --release -- -D warnings
+          cargo test --locked --release
+      - name: Build native desktop
+        if: runner.os != 'macOS'
+        run: cargo build --locked --release
+      - name: Check Windows preview and package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\target\release\nts3-mouse.exe" -ArgumentList '--smoke-window','--snapshot' -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw 'Preview failed' }
+          Compress-Archive -Path target\release\nts3-mouse.exe,README.md,LICENSE,docs -DestinationPath nts3-mouse-windows-x64.zip
+      - name: Check Linux preview and package
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a target/release/nts3-mouse --smoke-window --snapshot
+          tar -czf nts3-mouse-linux-x64.tar.gz README.md LICENSE docs -C target/release nts3-mouse
+      - name: Join Intel and Apple Silicon, verify both slices and check native preview
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin --target aarch64-apple-darwin
+          bash scripts/package-mac.sh
+      - name: Upload test build and its simulator screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nts3-mouse-${{ matrix.package }}
+          path: |
+            nts3-mouse-${{ matrix.package }}.*
+            nts3-preview.png
+          if-no-files-found: error
+          retention-days: 14

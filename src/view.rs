@@ -1,0 +1,439 @@
+use crate::App;
+use crate::pad::{GROUPS, Message, Mode};
+use eframe::egui::{
+    self, Align2, Button, Color32 as Color, FontId, Frame, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    pos2, vec2,
+};
+use std::time::Instant;
+
+const INK: Color = Color::from_rgb(24, 37, 50);
+const MUTED: Color = Color::from_rgb(81, 99, 110);
+const PAPER: Color = Color::from_rgb(245, 246, 244);
+const GREEN: Color = Color::from_rgb(0, 108, 94);
+const MINT: Color = Color::from_rgb(106, 235, 196);
+const ORANGE: Color = Color::from_rgb(255, 176, 112);
+const DANGER: Color = Color::from_rgb(168, 48, 33);
+
+// Capture the application's own framebuffer before swap. No desktop capture.
+pub fn check_window(image: &egui::ColorImage) -> anyhow::Result<()> {
+    if std::env::args().any(|s| s == "--snapshot") {
+        let file = std::fs::File::create_new("nts3-preview.png")?;
+        let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+        encoder.write_header()?.write_image_data(&bytes)?;
+    }
+    for expected in [MINT, ORANGE, INK] {
+        let matches = image
+            .pixels
+            .iter()
+            .filter(|c| {
+                c.r().abs_diff(expected.r()) < 6
+                    && c.g().abs_diff(expected.g()) < 6
+                    && c.b().abs_diff(expected.b()) < 6
+            })
+            .count();
+        anyhow::ensure!(matches > 250, "Missing click zone or pad in preview");
+    }
+    Ok(())
+}
+
+pub fn style(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Light);
+    ctx.all_styles_mut(|s| {
+        s.visuals = egui::Visuals::light();
+        s.spacing.item_spacing = vec2(9., 8.);
+        s.spacing.interact_size.y = 30.;
+        s.spacing.button_padding = vec2(11., 6.);
+        s.text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(14.));
+        s.text_styles
+            .insert(egui::TextStyle::Button, FontId::proportional(14.));
+        s.visuals.override_text_color = Some(INK);
+        s.visuals.selection.bg_fill = Color::from_rgb(181, 235, 216);
+        s.visuals.selection.stroke = Stroke::new(1.0_f32, GREEN);
+        s.visuals.widgets.inactive.weak_bg_fill = Color::from_rgb(226, 232, 231);
+    });
+}
+
+fn small(text: impl Into<String>) -> RichText {
+    RichText::new(text).size(12.).color(MUTED).strong()
+}
+
+fn control(label: &str, color: Color, width: f32) -> Button<'_> {
+    Button::new(RichText::new(label).strong().color(Color::WHITE))
+        .fill(color)
+        .corner_radius(7)
+        .min_size(vec2(width, 34.))
+}
+
+impl App {
+    pub fn draw(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(PAPER).inner_margin(22))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        let live = self.desktop.is_some();
+                        let online = self.connected.is_some();
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(40., 40.), Sense::hover());
+                            let p = ui.painter();
+                            p.rect_filled(r, 10., INK);
+                            for (i, color) in [ORANGE, MINT].iter().enumerate() {
+                                p.rect_filled(
+                                    Rect::from_min_size(
+                                        r.min + vec2(7., 8. + i as f32 * 13.),
+                                        vec2(5., 11.),
+                                    ),
+                                    2.,
+                                    *color,
+                                );
+                            }
+                            p.circle_filled(r.center() + vec2(4., 0.), 6., MINT);
+                            p.circle_stroke(
+                                r.center() + vec2(4., 0.),
+                                10.,
+                                Stroke::new(1.0_f32, MINT),
+                            );
+                            ui.label(RichText::new("NTS-3 Mouse").size(28.).strong());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (label, bg, fg) = if live {
+                                        ("MOUSE ON", DANGER, Color::WHITE)
+                                    } else if online {
+                                        ("MIDI PREVIEW", MINT, INK)
+                                    } else {
+                                        ("TRY THE PAD", INK, Color::WHITE)
+                                    };
+                                    Frame::new()
+                                        .fill(bg)
+                                        .corner_radius(16)
+                                        .inner_margin(egui::Margin::symmetric(13, 7))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(label).size(12.).strong().color(fg),
+                                            );
+                                        });
+                                },
+                            );
+                        });
+                        ui.add_space(5.);
+                        ui.horizontal(|ui| {
+                            let name = self
+                                .selected
+                                .and_then(|i| self.ports.get(i))
+                                .map_or(
+                                    if self.ports.is_empty() {
+                                        "No MIDI inputs found"
+                                    } else {
+                                        "Choose MIDI input"
+                                    },
+                                    |p| p.name.as_str(),
+                                )
+                                .to_owned();
+                            let width = (ui.available_width() - 215.).max(160.);
+                            ui.add_enabled_ui(!online && self.smoke.is_none(), |ui| {
+                                egui::ComboBox::from_id_salt("port")
+                                    .selected_text(name)
+                                    .width(width)
+                                    .truncate()
+                                    .show_ui(ui, |ui| {
+                                        for (i, p) in self.ports.iter().enumerate() {
+                                            ui.selectable_value(
+                                                &mut self.selected,
+                                                Some(i),
+                                                format!("{}   {}", i + 1, p.name),
+                                            );
+                                        }
+                                    });
+                                if ui.button("Refresh").clicked() {
+                                    self.refresh();
+                                }
+                            });
+                            if ui
+                                .add_enabled(
+                                    online || self.selected.is_some(),
+                                    control(
+                                        if online { "Disconnect" } else { "Connect" },
+                                        INK,
+                                        106.,
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.connect(ctx);
+                            }
+                        });
+                        ui.add_space(2.);
+                        self.surface(ui);
+                        ui.horizontal(|ui| {
+                            let [left, right] = self.session.clicks;
+                            ui.label(small(format!("LEFT    {left}        RIGHT    {right}")));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let text = match self.session.monitor.back() {
+                                        Some((_, ch, cc, v)) => {
+                                            format!("CH {ch}    CC {cc}    {v:03}")
+                                        }
+                                        None if online => "Listening for MIDI".into(),
+                                        _ => "Drag on the pad or tap a click zone".into(),
+                                    };
+                                    ui.label(small(text));
+                                },
+                            );
+                        });
+                        ui.separator();
+                        let prev = self.session.cfg;
+                        ui.add_enabled_ui(!live, |ui| {
+                            let cfg = &mut self.session.cfg;
+                            ui.horizontal(|ui| {
+                                ui.label(small("POINTER"));
+                                ui.selectable_value(&mut cfg.mode, Mode::Relative, "Relative");
+                                ui.selectable_value(&mut cfg.mode, Mode::Absolute, "Absolute");
+                                ui.add_space(7.);
+                                if cfg.mode == Mode::Relative {
+                                    ui.label("Speed");
+                                    ui.add(
+                                        egui::Slider::new(&mut cfg.speed, 0.25..=2.)
+                                            .fixed_decimals(2)
+                                            .suffix("x"),
+                                    );
+                                } else {
+                                    ui.label("Map pad to display");
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(small("SOURCE"));
+                                egui::ComboBox::from_id_salt("group")
+                                    .selected_text(GROUPS[cfg.group])
+                                    .width(91.)
+                                    .show_ui(ui, |ui| {
+                                        for (i, name) in GROUPS.iter().enumerate() {
+                                            ui.selectable_value(&mut cfg.group, i, *name);
+                                        }
+                                    });
+                                ui.label("Channel");
+                                egui::ComboBox::from_id_salt("channel")
+                                    .selected_text(cfg.channel.to_string())
+                                    .width(57.)
+                                    .show_ui(ui, |ui| {
+                                        for i in 1..=16 {
+                                            ui.selectable_value(&mut cfg.channel, i, i.to_string());
+                                        }
+                                    });
+                                ui.checkbox(&mut cfg.flip_y, "Flip Y");
+                                ui.checkbox(&mut cfg.flip_depth, "Swap clicks");
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(small("FX DEPTH"));
+                                ui.selectable_value(&mut cfg.centre_reset, false, "Tap");
+                                ui.selectable_value(&mut cfg.centre_reset, true, "Centre reset");
+                                ui.label(
+                                    RichText::new(if cfg.centre_reset {
+                                        "Touch centre before each click."
+                                    } else {
+                                        "Pause 200 ms between taps."
+                                    })
+                                    .color(MUTED)
+                                    .size(13.),
+                                );
+                            });
+                        });
+                        if prev != self.session.cfg {
+                            self.stop();
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    live || self.can_arm(),
+                                    control(
+                                        if live { "Stop mouse" } else { "Enable mouse" },
+                                        if live { DANGER } else { GREEN },
+                                        145.,
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.toggle();
+                            }
+                            let hint = if live {
+                                "Esc stops control while this window is focused."
+                            } else if !online {
+                                "Preview only. Connect an NTS-3 to enable the mouse."
+                            } else if !self.can_arm() {
+                                "Slide on the XY pad and lift to verify the input."
+                            } else {
+                                "Preview ready. Check both clicks before enabling."
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(self.error.as_deref().unwrap_or(hint))
+                                        .color(if self.error.is_some() { DANGER } else { MUTED })
+                                        .size(13.),
+                                )
+                                .wrap(),
+                            );
+                        });
+                        if online {
+                            ui.collapsing("MIDI monitor", |ui| {
+                                ui.label(small("Last 32 controls on this port, newest first"));
+                                for (ms, ch, cc, v) in self.session.monitor.iter().rev() {
+                                    ui.monospace(format!(
+                                        "{ms:>7} ms    CH {ch:>2}    CC {cc:>3}    {v:>3}"
+                                    ));
+                                }
+                            });
+                        }
+                    });
+            });
+    }
+
+    fn surface(&mut self, ui: &mut Ui) {
+        let w = ui.available_width();
+        let h = (ui.available_height() - 248.).clamp(173., 390.);
+        let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let strip = Rect::from_min_size(r.min, vec2(107., h));
+        let xy = Rect::from_min_max(pos2(strip.right() + 9., r.top()), r.max);
+        let cfg = self.session.cfg;
+        let demo = self.connected.is_none() && self.desktop.is_none();
+        if demo {
+            let touch = ui
+                .interact(xy, ui.id().with("xy"), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::Crosshair);
+            let depth = ui
+                .interact(strip, ui.id().with("strip"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let now = Instant::now();
+            let mut messages = Vec::new();
+            let mut send = |cc, value| {
+                messages.push((
+                    now,
+                    Message::Cc {
+                        ch: cfg.channel,
+                        cc,
+                        value,
+                    },
+                ))
+            };
+            if let Some(p) = touch.interact_pointer_pos().filter(|_| touch.dragged()) {
+                if !self.demo_drag {
+                    send(cfg.touch(), 127);
+                }
+                self.demo_drag = true;
+                send(cfg.base(), coarse(p.x, xy.x_range()));
+                send(cfg.base() + 1, 127 - coarse(p.y, xy.y_range()));
+            } else if self.demo_drag {
+                self.demo_drag = false;
+                send(cfg.touch(), 0);
+            }
+            if depth.clicked()
+                && let Some(p) = depth.interact_pointer_pos()
+            {
+                send(cfg.base() + 2, 127 - coarse(p.y, strip.y_range()));
+            }
+            // The simulator feeds the same mapping but never the desktop sink.
+            let _ = self.session.batch(now, messages);
+        }
+        let p = ui.painter();
+        p.rect_filled(strip, 10., INK);
+        let top = Rect::from_min_max(strip.min, pos2(strip.right(), strip.top() + h * 57. / 128.));
+        let bot = Rect::from_min_max(
+            pos2(strip.left(), strip.bottom() - h * 57. / 128.),
+            strip.max,
+        );
+        let mut zones = [("Right", ORANGE), ("Left", MINT)];
+        if cfg.flip_depth {
+            zones.swap(0, 1);
+        }
+        for (area, (label, color)) in [top, bot].into_iter().zip(zones) {
+            p.rect_filled(area.shrink(3.), 8., color);
+            p.text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(19.),
+                INK,
+            );
+        }
+        p.text(
+            strip.center(),
+            Align2::CENTER_CENTER,
+            "FX DEPTH",
+            FontId::monospace(11.),
+            Color::WHITE,
+        );
+        if let Some(v) = self.session.pad.depth {
+            let amount = if cfg.flip_depth { v } else { 127 - v };
+            p.circle_filled(
+                pos2(
+                    strip.left() + 13.,
+                    strip.top() + 8. + (h - 16.) * amount as f32 / 127.,
+                ),
+                4.,
+                Color::WHITE,
+            );
+        }
+        p.rect_filled(xy, 10., INK);
+        let grid = Color::from_rgb(48, 67, 81);
+        for i in 1..16 {
+            let x = xy.left() + i as f32 * xy.width() / 16.;
+            p.line_segment(
+                [pos2(x, xy.top()), pos2(x, xy.bottom())],
+                Stroke::new(1.0_f32, grid),
+            );
+        }
+        for j in 1..8 {
+            let y = xy.top() + j as f32 * xy.height() / 8.;
+            p.line_segment(
+                [pos2(xy.left(), y), pos2(xy.right(), y)],
+                Stroke::new(1.0_f32, grid),
+            );
+        }
+        let caption = if demo {
+            "XY  /  SIMULATOR"
+        } else {
+            "XY  /  MIDI"
+        };
+        p.text(
+            xy.min + vec2(14., 12.),
+            Align2::LEFT_TOP,
+            caption,
+            FontId::monospace(12.),
+            Color::from_rgb(182, 199, 209),
+        );
+        let [x, y] = self.session.pointer;
+        let cursor = at(xy.shrink(14.), [x, y]);
+        let color = if self.desktop.is_some() { ORANGE } else { MINT };
+        p.circle_stroke(cursor, 12., Stroke::new(1.5_f32, color));
+        p.circle_filled(cursor, 5., color);
+        if self.session.pad.down
+            && let Some(raw) = self.session.pad.position(cfg)
+        {
+            p.circle_stroke(
+                at(xy.shrink(14.), raw),
+                8.,
+                Stroke::new(1.0_f32, Color::WHITE),
+            );
+        }
+        p.text(
+            xy.max - vec2(14., 12.),
+            Align2::RIGHT_BOTTOM,
+            format!("X {:03}   Y {:03}", (x * 100.).round(), (y * 100.).round()),
+            FontId::monospace(12.),
+            Color::from_rgb(182, 199, 209),
+        );
+    }
+}
+
+fn coarse(v: f32, range: egui::Rangef) -> u8 {
+    (egui::remap_clamp(v, range.min..=range.max, 0.0..=127.)).round() as u8
+}
+fn at(r: Rect, [x, y]: [f32; 2]) -> Pos2 {
+    r.min + vec2(x * r.width(), y * r.height())
+}

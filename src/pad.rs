@@ -1,0 +1,251 @@
+//! Pure NTS-3 mapping. Times are monotonic milliseconds at MIDI reception.
+//! Neither the simulator nor these tests need MIDI or desktop permissions.
+
+const PRE_TOUCH_MS: u64 = 40;
+const PAUSE_MS: u64 = 500;
+const DEPTH_GAP_MS: u64 = 200;
+pub const GROUPS: [&str; 5] = ["Total FX", "FX 1", "FX 2", "FX 3", "FX 4"];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Relative,
+    Absolute,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Config {
+    pub channel: u8,
+    pub group: usize,
+    pub mode: Mode,
+    pub speed: f32,
+    pub flip_y: bool,
+    pub flip_depth: bool,
+    pub centre_reset: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            channel: 1,
+            group: 0,
+            mode: Mode::Relative,
+            speed: 1.0,
+            flip_y: false,
+            flip_depth: false,
+            centre_reset: false,
+        }
+    }
+}
+
+impl Config {
+    pub fn base(self) -> u8 {
+        12 + 4 * self.group as u8
+    }
+    pub fn touch(self) -> u8 {
+        [102, 104, 108, 112, 116][self.group]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Message {
+    Cc { ch: u8, cc: u8, value: u8 },
+    Program(u8),
+}
+
+impl Message {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        match *bytes {
+            [s @ 0xb0..=0xbf, cc @ 0..=127, value @ 0..=127] => Some(Self::Cc {
+                ch: (s & 15) + 1,
+                cc,
+                value,
+            }),
+            [s @ 0xc0..=0xcf, 0..=127] => Some(Self::Program((s & 15) + 1)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    Left,
+    Right,
+}
+
+pub fn zone(depth: u8) -> Option<Click> {
+    match depth {
+        0..=56 => Some(Click::Left),
+        71..=127 => Some(Click::Right),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    // Fractions of a display, measured from its top left.
+    Move(Mode, [f32; 2]),
+    Click(Click),
+}
+
+#[derive(Default, Debug)]
+struct Axis {
+    coarse: Option<(u8, u64)>,
+    fine: Option<(u8, u64)>,
+}
+
+impl Axis {
+    // Allow position just before TOUCH in either message order. Never let the
+    // previous stroke's endpoint become the next stroke's start.
+    fn fresh(&mut self, at: u64) {
+        self.coarse = self
+            .coarse
+            .filter(|(_, t)| at.saturating_sub(*t) <= PRE_TOUCH_MS);
+        self.fine = self
+            .fine
+            .filter(|(_, t)| at.saturating_sub(*t) <= PRE_TOUCH_MS);
+    }
+
+    fn value(&self) -> Option<f32> {
+        let (hi, _) = self.coarse?;
+        Some(match self.fine {
+            Some((lo, _)) => ((hi as u16) * 128 + lo as u16) as f32 / 16383.0,
+            None => hi as f32 / 127.0,
+        })
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Pad {
+    axes: [Axis; 2],
+    pub down: bool,
+    last_xy: Option<u64>,
+    anchor: Option<[f32; 2]>,
+    changed: bool,
+    pub depth: Option<u8>,
+    last_depth: Option<u64>,
+    ready: bool,
+    pub seen_stroke: bool,
+}
+
+impl Pad {
+    pub fn position(&self, cfg: Config) -> Option<[f32; 2]> {
+        let [x, y] = [self.axes[0].value()?, self.axes[1].value()?];
+        Some([x, if cfg.flip_y { y } else { 1.0 - y }])
+    }
+
+    fn strip(&mut self, at: u64, value: u8, cfg: Config) -> Option<Click> {
+        let depth = if cfg.flip_depth { 127 - value } else { value };
+        self.depth = Some(depth);
+        let gap = self
+            .last_depth
+            .replace(at)
+            .is_none_or(|t| at.saturating_sub(t) >= DEPTH_GAP_MS);
+        let button = zone(depth);
+        if cfg.centre_reset {
+            // A full excursion from neutral per click. Lingering in a zone
+            // cannot repeat, even if the device only sends changed values.
+            let armed = self.ready;
+            self.ready = button.is_none();
+            return button.filter(|_| armed);
+        }
+        // No documented depth release. A slide (even across centre) counts
+        // as one burst. Zero is a valid position, not a button-up event.
+        button.filter(|_| gap)
+    }
+
+    pub fn input(&mut self, cfg: Config, at: u64, msg: Message, out: &mut Vec<Action>) {
+        let Message::Cc { ch, cc, value } = msg else {
+            return;
+        };
+        if ch != cfg.channel {
+            return;
+        }
+        if cc == cfg.touch() {
+            if value == 0 {
+                self.flush(cfg, out);
+                self.down = false;
+                self.anchor = None;
+                self.last_xy = None;
+                self.axes = Default::default();
+                self.changed = false;
+            } else if !self.down {
+                for axis in &mut self.axes {
+                    axis.fresh(at);
+                }
+                self.down = true;
+                self.changed = true;
+            }
+            return;
+        }
+        match cc.checked_sub(cfg.base()) {
+            Some(n @ (0 | 1 | 32 | 33)) => {
+                if self.down
+                    && self
+                        .last_xy
+                        .is_some_and(|t| at.saturating_sub(t) > PAUSE_MS)
+                {
+                    self.anchor = None;
+                    self.axes = Default::default();
+                }
+                // A quick swipe can begin and end inside one redraw. Keep
+                // its first complete XY pair as the relative origin.
+                if cfg.mode == Mode::Relative && n < 2 && self.anchor.is_none() {
+                    self.flush(cfg, out);
+                }
+                self.last_xy = Some(at);
+                let axis = &mut self.axes[(n & 1) as usize];
+                if n < 32 {
+                    axis.coarse = Some((value, at));
+                } else {
+                    axis.fine = Some((value, at));
+                }
+                self.changed = true;
+            }
+            Some(2) => {
+                if let Some(click) = self.strip(at, value, cfg) {
+                    self.flush(cfg, out);
+                    out.push(Action::Click(click));
+                }
+            }
+            Some(34) => {
+                // Fine depth is never a tap by itself, but ongoing fine
+                // adjustments are part of the same gesture.
+                if self
+                    .last_depth
+                    .is_some_and(|t| at.saturating_sub(t) < DEPTH_GAP_MS)
+                {
+                    self.last_depth = Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Coalesce component messages before moving. Also flush before clicks and
+    // on pad-up, so the final position precedes a click in the same frame.
+    pub fn flush(&mut self, cfg: Config, out: &mut Vec<Action>) {
+        if !self.down || !self.changed {
+            return;
+        }
+        let Some(pos) = self.position(cfg) else {
+            return;
+        };
+        self.changed = false;
+        self.seen_stroke = true;
+        let last = self.anchor.replace(pos);
+        let movement = match cfg.mode {
+            Mode::Absolute => pos,
+            Mode::Relative => {
+                let Some(prev) = last else { return };
+                [
+                    (pos[0] - prev[0]) * cfg.speed,
+                    (pos[1] - prev[1]) * cfg.speed,
+                ]
+            }
+        };
+        if last != Some(pos) {
+            out.push(Action::Move(cfg.mode, movement));
+        }
+    }
+}

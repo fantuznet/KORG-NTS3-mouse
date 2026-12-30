@@ -1,22 +1,127 @@
 # NTS-3 Mouse
 
-Use the KORG NTS-3 KAOSS PAD kit as a trackpad when you want it. Switch back
-to music by turning desktop control off. The planned adapter runs on Windows,
-macOS and Linux and listens to USB MIDI. No firmware change is needed.
+Turn the KORG NTS-3 KAOSS PAD kit into a switchable trackpad for Windows,
+macOS or Linux. This desktop adapter listens to USB MIDI. The computer still
+identifies the NTS-3 as a MIDI device. No firmware change is needed.
 
-| Surface | Mouse action |
+![Windows simulator showing the FX DEPTH click zones to the left of the XY pad](docs/preview.png)
+
+**Prototype** · The [KORG MIDI implementation chart](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=34)
+documents these controls. The strip's behaviour on lift, repeated taps, axis
+direction and the exact order of messages still need a physical NTS-3 check.
+
+## Try it
+
+1. Launch the app. Drag on the simulated pad or tap the strip to watch the
+   pointer and click counts. The simulator has no desktop output.
+2. Connect the NTS-3 via a USB data cable, press **Refresh**, select its MIDI
+   input and press **Connect**. This opens a preview. If another program has
+   the port open exclusively, close its input first.
+3. Match **Channel** to the NTS-3 global `CHn` setting. Start with **Total FX**.
+   Slide across the XY pad and lift. If nothing moves, expand **MIDI monitor**
+   and compare the channel and CC numbers with the table below. Try the
+   corresponding FX slot. Only one group controls the pointer at a time.
+4. Verify direction with **Flip Y** and **Swap clicks**. Each change resets
+   the preview. Check both counters, then slide and lift on the real pad to
+   unlock **Enable mouse**. Choose it only when you want desktop control.
+5. Use **Stop mouse** or press **Esc** while the app has focus. **Disconnect**
+   frees the MIDI input. Close the window to quit.
+
+The app sends no MIDI back. Touching the instrument can still change the
+audio and other programs can still respond to its messages. Avoid routing
+recorded or automated MIDI into a live mouse session.
+
+## Layout
+
+| Surface | Action |
 | --- | --- |
-| XY pad | Move the pointer. Lift and reposition in relative mode, or map the pad to the screen in absolute mode. |
-| Upper FX DEPTH | Right click |
-| Middle FX DEPTH | Neutral zone |
-| Lower FX DEPTH | Left click |
+| XY, relative (default) | Slide to move. Lift and reposition without jumping. Speed scales each stroke. |
+| XY, absolute | Map the pad to the display reported by the desktop backend. |
+| Upper FX DEPTH, 71–127 | Right click |
+| Centre, 57–70 | Neutral |
+| Lower FX DEPTH, 0–56 | Left click |
 
-The adapter starts in preview. It translates messages into local pointer
-events. The NTS-3 remains a USB MIDI device and its effects stay active.
+The coloured dot represents motion in a virtual display, independent of the
+actual cursor. A white ring shows the finger position. Counts and the monitor
+are local to the current session.
 
-**Status** • Initial prototype. The [KORG MIDI implementation chart](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=34)
-documents the pad, touch and depth messages. The strip's behaviour on lift
-and repeated taps needs verification on a physical unit.
+**Tap** uses the first coarse depth value after at least 200 ms of quiet.
+Moving through both zones in one continuous burst will not click twice.
+The MIDI chart lists no separate depth release. Zero is a valid low value.
+A held strip that goes silent and sends a new value later can look like
+another tap. Repeating the exact same value may produce no MIDI message.
 
-See [work in progress](https://github.com/fantuznet/KORG-NTS3-mouse/pulls).
-This is an independent project, distributed under the [MIT license](LICENSE).
+**Centre reset** is the conservative option. First touch the middle, then
+move to a click zone. Each subsequent click requires a return to the middle.
+Neither mode holds down a button or attempts multi-touch dragging.
+
+## Platforms and builds
+
+| Platform | Desktop control | Test build |
+| --- | --- | --- |
+| Windows x64 | Native pointer events | Portable EXE in a ZIP |
+| macOS 12+ | Allow the app in Privacy & Security → Accessibility when enabling | Universal Intel and Apple Silicon app, ad-hoc development signature only |
+| Linux x64 | ALSA MIDI and X11 with XTEST. Wayland sessions are preview only. | tar.gz built on Ubuntu 24.04 |
+
+The [desktop checks](https://github.com/fantuznet/KORG-NTS3-mouse/actions)
+produce development archives and simulator screenshots. These are test builds.
+The Mac app has no Developer ID signature or notarization. The Intel job checks
+the universal binary has both slices and launches the Intel slice. Native
+Apple Silicon use still needs testing. No Homebrew installation is required.
+
+Use stable Rust with Cargo. On Debian or Ubuntu install `libasound2-dev`,
+`libudev-dev`, `pkg-config`, `libxkbcommon-dev`, `libwayland-dev` and the
+X11 development packages listed in the [workflow](.github/workflows/ci.yml).
+
+```sh
+cargo test --locked
+cargo run --locked --release
+```
+
+For an isolated window test run `cargo run --locked --release -- --smoke-window`.
+It checks the rendered pad and both click regions without opening MIDI or
+creating a desktop controller. Add `--snapshot` to write the app window to
+a new `nts3-preview.png` in the current directory.
+
+## MIDI reference
+
+| Group | X / Y / Depth | Fine X / Y / Depth | Touch |
+| --- | --- | --- | --- |
+| Total FX | 12 / 13 / 14 | 44 / 45 / 46 | 102 |
+| FX 1 | 16 / 17 / 18 | 48 / 49 / 50 | 104 |
+| FX 2 | 20 / 21 / 22 | 52 / 53 / 54 | 108 |
+| FX 3 | 24 / 25 / 26 | 56 / 57 / 58 | 112 |
+| FX 4 | 28 / 29 / 30 | 60 / 61 / 62 | 116 |
+
+The mapper combines coarse and fine XY when present. A nonzero touch starts
+a stroke and zero ends it. Coarse depth chooses the zone. Fine depth alone
+never clicks. Mute, freeze, notes, MIDI clock and other FX groups cannot
+move the pointer or click.
+
+Input loss, a program change on the selected channel, a full queue, stale
+events, a desktop error or five minutes without pointer activity stops live
+control. Reconnection never enables the mouse automatically. The optional
+monitor holds the last 32 control changes in memory, with elapsed time in
+milliseconds. The app does not record audio or write MIDI logs.
+
+## Hardware check before release
+
+- With mouse control off, move a finger horizontally, then vertically. Check
+  for touch-on and touch-off, both coarse axes and any fine values.
+- Tap low twice, tap high twice, hold for a second and slide the full strip.
+  Check for distinct tap bursts and note whether lift sends an extra value.
+  Try **Centre reset** if taps are ambiguous.
+- Confirm both pointer modes in an empty workspace. Stop, disconnect and
+  reconnect. Confirm that no desktop event occurs until explicitly enabled.
+- Record the OS, firmware, FX group and observed CC sequence when reporting
+  results. The simulated checks alone cannot confirm hardware behaviour.
+
+## Credits
+
+Adapted from [OpenTheremin Bridge](https://github.com/fantuz/OpenTheremin-Bridge/tree/424f46ec893c50a8facfa0806773bc98d118a896)
+under the [MIT license](LICENSE). Shared pieces include MIDI port discovery
+and name cleanup, the desktop launcher and smoke test, static Windows runtime
+and CI conventions. This project reads MIDI directly and implements its own
+pad and pointer mapping. It has no serial or Arduino dependency.
+
+Independent project. KORG and KAOSS PAD are used for device identification.
