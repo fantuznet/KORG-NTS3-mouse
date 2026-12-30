@@ -79,16 +79,14 @@ fn route_key(name: &str) -> String {
 pub fn safe_route(source: &str, dest: &Destination) -> bool {
     let input = route_key(source);
     let output = route_key(&dest.name);
-    !input.is_empty()
-        && !output.is_empty()
-        && !dest.id.trim().is_empty()
-        && !output.contains("nts3")
-        && input != output
+    !input.is_empty() && !output.is_empty() && !output.contains("nts3") && input != output
 }
 
 fn resolve<T>(selected: &Destination, available: Vec<(Destination, T)>) -> Result<T> {
     // Two identical labels are ambiguous to the person making the selection.
-    // Distinct labels can share an interface ID on Windows.
+    // Distinct labels can share an interface ID on Windows. Some WinMM
+    // software outputs report an empty ID. Match the whole pair, including
+    // an empty ID, and never accept a replacement with a different ID.
     let mut matches = available
         .into_iter()
         .filter(|(port, _)| port.name.eq_ignore_ascii_case(&selected.name));
@@ -162,9 +160,25 @@ mod tests {
             assert!(!safe_route("Input A", &port(name, "1")));
         }
         assert!(!safe_route("", &port("DAW", "1")));
-        assert!(!safe_route("NTS-3", &port("DAW", "")));
         assert!(safe_route("MIDIIN2 (NTS-3)", &port("IAC Bus 1", "1")));
         assert_eq!(display_name("  Bus\tA\0hidden"), "Bus A");
+    }
+
+    #[test]
+    fn empty_driver_id_still_requires_a_unique_unchanged_label_and_id() {
+        let synth = port("Microsoft GS Wavetable Synth", "");
+        let bus = port("Studio Bus", "");
+        assert!(safe_route("MIDIIN2 (NTS-3 kaoss pad kit)", &synth));
+        assert_eq!(
+            resolve(&synth, vec![(bus, 0), (synth.clone(), 1)]).unwrap(),
+            1
+        );
+        assert!(resolve(&synth, vec![(synth.clone(), 1), (synth.clone(), 2)]).is_err());
+        assert!(resolve(&synth, vec![(port(&synth.name, "new id"), 2)]).is_err());
+        assert!(!safe_route(
+            "MIDIIN2 (NTS-3)",
+            &port("MIDIOUT2 (NTS-3)", "")
+        ));
     }
 
     #[test]

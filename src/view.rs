@@ -424,10 +424,15 @@ impl App {
                             ui.label("No MIDI destinations found.");
                         }
                         for p in &router.ports {
-                            let safe = self
-                                .connected
-                                .as_ref()
-                                .is_none_or(|link| crate::output::safe_route(&link.port.name, p));
+                            let safe =
+                                self.connected.as_ref().is_some_and(|link| {
+                                    crate::output::safe_route(&link.port.name, p)
+                                }) && router
+                                    .ports
+                                    .iter()
+                                    .filter(|other| p.name.eq_ignore_ascii_case(&other.name))
+                                    .count()
+                                    == 1;
                             ui.add_enabled_ui(safe, |ui| {
                                 ui.selectable_value(&mut router.selected, Some(p.clone()), &p.name);
                             });

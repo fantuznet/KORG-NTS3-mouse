@@ -67,6 +67,8 @@ select the NTS-3 directly in a DAW and leave this app disconnected.
 To remap controls instead, use an existing MIDI output (for example a
 virtual MIDI cable connected to the DAW). Use a dedicated port on Windows.
 Closing the output can reset the port and interrupt other playing notes.
+Microsoft GS Wavetable Synth receives controls itself. To reach a DAW,
+choose a port that the DAW can listen to. CC messages alone do not play notes.
 
 1. Choose the NTS-3 input and **Monitor**. Select the source FX group and
    channel. The four meters show the last received coarse values.
