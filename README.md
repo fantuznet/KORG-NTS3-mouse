@@ -1,7 +1,7 @@
 # NTS-3 Mouse
 
-Turn the KORG NTS-3 KAOSS PAD kit into a switchable trackpad for Windows,
-macOS or Linux. This desktop adapter listens to USB MIDI. The computer still
+Use the KORG NTS-3 KAOSS PAD kit as a trackpad, drawing surface or MIDI
+controller on Windows, macOS or Linux. The computer still
 identifies the NTS-3 as a MIDI device. No firmware change is needed.
 
 ![Windows simulator showing the FX DEPTH click zones to the left of the XY pad](docs/preview.png)
@@ -24,18 +24,68 @@ lift and both axis directions. Test the strip in preview before enabling clicks.
    Slide diagonally across the XY pad and lift. If **XY PREVIEW** appears,
    go from one corner to the opposite corner in a single stroke and pause
    for a quarter second. Check that the dot stays where you left it.
-   If nothing moves, expand **MIDI monitor**
-   and compare the channel and CC numbers with the table below. Try the
-   corresponding FX slot. Only one group controls the pointer at a time.
+   If the detected pad group or channel differs, choose **Use this input**.
+   Repeat the stroke to verify the new input.
 4. Verify direction with **Flip Y** and **Swap clicks**. Each change resets
    the preview. Check both counters, then slide and lift on the real pad to
    unlock **Enable mouse**. Choose it only when you want desktop control.
 5. Use **Stop mouse** or press **Esc** while the app has focus. **Disconnect**
    frees the MIDI input. Close the window to quit.
 
-The app sends no MIDI back. Touching the instrument can still change the
-audio and other programs can still respond to its messages. Avoid routing
-recorded or automated MIDI into a live mouse session.
+Mouse and Draw listen without sending MIDI. Only **Start forwarding** in
+MIDI mode opens an output. Touching the instrument can still change audio.
+Avoid routing recorded or automated MIDI into a live mouse or drawing session.
+
+## Draw
+
+Select **Draw**, choose **Absolute** and try a stroke in preview. Touching
+the pad positions the pointer at the corresponding point on the display
+before pressing left. Move to draw and lift to release. Each new contact
+starts a separate stroke. **Relative** instead starts each stroke at the
+current cursor, so you can reposition your finger without crossing the page.
+The preview shows the latest stroke (up to 512 points) and pen state.
+
+To draw on the desktop, connect and complete a stroke with a real touch and
+lift. Open a blank canvas, choose **Enable drawing** and bring the canvas
+to the front with your normal mouse. The pad covers the display, including
+toolbars. FX DEPTH clicks and coordinate-only activation are disabled in Draw.
+Stop with **Stop mouse** or **Esc** while the adapter has focus.
+
+The adapter releases its button on lift, stop, mode change, disconnect or
+normal exit. A 900 ms pause without movement or a 30 second continuous
+stroke ends the hold as a precaution. Lift before starting again.
+
+**Smooth** is optional and off by default. It reduces small movements within
+a touch, resets on lift and may introduce slight lag. Relative movement
+retains the native Windows mouse speed and acceleration settings.
+
+## MIDI
+
+Selecting **MIDI** stops desktop control and closes the input. You can
+select the NTS-3 directly in a DAW and leave this app disconnected.
+To remap controls instead, use an existing MIDI output (for example a
+virtual MIDI cable connected to the DAW). Use a dedicated port on Windows.
+Closing the output can reset the port and interrupt other playing notes.
+Microsoft GS Wavetable Synth receives controls itself. To reach a DAW,
+choose a port that the DAW can listen to. CC messages alone do not play notes.
+
+1. Choose the NTS-3 input and **Monitor**. Select the source FX group and
+   channel. The four meters show the last received coarse values.
+2. Pick an output and channel (1–16). Drag or edit the output CC numbers
+   for X, Y, depth and touch. Disable any rows you do not want to send.
+   Each enabled row needs a distinct CC between 0 and 119.
+3. Choose **Start forwarding**. Only new mapped 7-bit control changes go
+   to the selected port, with values unchanged. Fine controls, clock, notes,
+   program changes and SysEx are excluded. Mouse settings have no effect.
+4. **Stop forwarding** keeps the monitor open. **Close input** releases
+   the input for another program. Switching modes or pressing **Esc** with
+   the adapter focused stops forwarding. No output starts automatically.
+
+Avoid enabling both the direct and forwarded paths in the receiving app.
+Never route the destination back to the input. The adapter rejects known
+NTS-3 and same-port destinations and stops on excessive traffic. External
+routing and custom port aliases can still form loops. If touch is active,
+the adapter attempts to send its mapped zero value on stop.
 
 ## Layout
 
@@ -95,7 +145,7 @@ another tap. Repeating the exact same value may produce no MIDI message.
 
 **Centre reset** is the conservative option. First touch the middle, then
 move to a click zone. Each subsequent click requires a return to the middle.
-Neither mode holds down a button or attempts multi-touch dragging.
+These two strip modes send individual clicks. Use **Draw** for a held left button.
 
 **Off** leaves the pad in movement-only mode. Use it to check tracking on
 the desktop while keeping FX DEPTH clicks disabled. Stop the mouse before
@@ -130,6 +180,14 @@ creating a desktop controller. Add `--snapshot` to write the app window to
 a new `nts3-preview.png` in the current directory.
 
 ## MIDI reference
+
+**CC group** filters controller numbers within a MIDI channel. It does
+not change the instrument's bank or the outgoing signal. All four physical
+recordings on the Windows test kit carried **Total FX** pad data on channel 1.
+Use FX 1–4 only when the incoming CC numbers match those rows. The monitor
+shows all groups and channels on the port. The app suggests a different
+input if the recent pad traffic misses the selected filter. It never changes
+the filter on its own or copies Total FX into the other four groups.
 
 | Group | X / Y / Depth | Fine X / Y / Depth | Touch |
 | --- | --- | --- | --- |
@@ -210,6 +268,9 @@ check cannot confirm individual taps, use **Off** for movement only.
   Try **Centre reset** if taps are ambiguous.
 - Confirm both pointer modes in an empty workspace. Stop, disconnect and
   reconnect. Confirm that no desktop event occurs until explicitly enabled.
+- In Draw, use a blank canvas. Check separated strokes, release on lift and
+  disconnect during a stroke. In MIDI, check the mapped values in a receiver
+  without a return path and confirm stopping ends the stream.
 - Record the OS, firmware, FX group and observed CC sequence when reporting
   results. The simulated checks alone cannot confirm hardware behaviour.
 

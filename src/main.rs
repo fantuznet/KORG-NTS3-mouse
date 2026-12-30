@@ -4,8 +4,11 @@ mod coordinates;
 mod desktop;
 mod hardware;
 mod input;
+mod mapping;
 mod midi;
+mod output;
 mod pad;
+mod router;
 mod session;
 mod view;
 
@@ -22,7 +25,16 @@ use session::Session;
 use std::time::{Duration, Instant};
 use std::{cell::Cell, rc::Rc};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tool {
+    Mouse,
+    Draw,
+    Midi,
+}
+
 struct App {
+    tool: Tool,
+    router: router::Router,
     ports: Vec<Port>,
     selected: Option<usize>,
     connected: Option<Connection>,
@@ -37,6 +49,8 @@ struct App {
 impl App {
     fn new(smoke: Option<Rc<Cell<bool>>>) -> Self {
         let mut app = Self {
+            tool: Tool::Mouse,
+            router: router::Router::default(),
             ports: Vec::new(),
             selected: None,
             connected: None,
@@ -68,9 +82,30 @@ impl App {
 
     fn stop(&mut self) {
         self.desktop = None;
+        self.router.stop();
         self.session.reset();
         self.demo_drag = false;
         self.error = None;
+    }
+
+    fn select_tool(&mut self, next: Tool) {
+        if self.tool == next {
+            return;
+        }
+        // Drop any owned button before closing the input. A DAW may need
+        // exclusive access. Returning from MIDI always requires reconnecting.
+        self.stop();
+        if next == Tool::Midi || self.tool == Tool::Midi {
+            self.connected = None;
+        }
+        self.session.cfg.draw = next == Tool::Draw;
+        self.tool = next;
+        if self.tool == Tool::Midi
+            && self.smoke.is_none()
+            && let Err(e) = self.router.refresh()
+        {
+            self.error = Some(format!("{e:#}"));
+        }
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
@@ -92,7 +127,8 @@ impl App {
     }
 
     fn can_arm(&self) -> bool {
-        self.connected.is_some()
+        self.tool != Tool::Midi
+            && self.connected.is_some()
             && (self.session.preview_ready() || self.session.xy_ready())
             && self.desktop.is_none()
     }
@@ -128,6 +164,13 @@ impl App {
                 "MIDI input disconnected. Refresh to reconnect."
             );
             self.checked = now;
+            self.router.check()?;
+        }
+        if self.tool == Tool::Midi {
+            let now = Instant::now();
+            return self
+                .router
+                .receive(&mut self.session, now, link.inbox.drain(now)?);
         }
         link.inbox.pump(
             &mut self.session,

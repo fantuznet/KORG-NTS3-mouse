@@ -104,6 +104,9 @@ impl Check {
                     self.stroke[1] += dy;
                 }
                 Action::Click(button) => click = Some(button),
+                Action::LeftDown | Action::LeftUp => {
+                    unreachable!("MIDI check runs in pointer mode")
+                }
             }
         }
         for action in self.absolute.batch(at, events)? {

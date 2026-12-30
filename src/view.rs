@@ -1,5 +1,5 @@
-use crate::App;
 use crate::pad::{GROUPS, Message, Mode, StripMode};
+use crate::{App, Tool};
 use eframe::egui::{
     self, Align2, Button, Color32 as Color, FontId, Frame, Pos2, Rect, RichText, Sense, Stroke, Ui,
     pos2, vec2,
@@ -69,6 +69,23 @@ fn control(label: &str, color: Color, width: f32) -> Button<'_> {
 }
 
 impl App {
+    fn pad_hint(&mut self, ui: &mut Ui) {
+        if let Some((group, channel)) = self.session.other_pad() {
+            let name = GROUPS[group];
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(GREEN, format!("Incoming pad   {name} · CH {channel}"));
+                if self.desktop.is_none()
+                    && self.router.sent().is_none()
+                    && ui.button("Use this input").clicked()
+                {
+                    self.stop();
+                    self.session.cfg.group = group;
+                    self.session.cfg.channel = channel;
+                }
+            });
+        }
+    }
+
     pub fn draw(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(PAPER).inner_margin(22))
@@ -102,7 +119,15 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let (label, bg, fg) = if live {
+                                    let (label, bg, fg) = if self.router.sent().is_some() {
+                                        ("FORWARDING", ORANGE, INK)
+                                    } else if self.tool == Tool::Midi && online {
+                                        ("MONITORING", MINT, INK)
+                                    } else if self.tool == Tool::Midi {
+                                        ("INPUT CLOSED", INK, Color::WHITE)
+                                    } else if live && self.session.cfg.draw {
+                                        ("DRAW ON", DANGER, Color::WHITE)
+                                    } else if live {
                                         ("MOUSE ON", DANGER, Color::WHITE)
                                     } else if online && self.session.xy.preview.is_some() {
                                         ("XY PREVIEW", MINT, INK)
@@ -124,6 +149,19 @@ impl App {
                             );
                         });
                         ui.add_space(5.);
+                        let mut tool = self.tool;
+                        ui.horizontal(|ui| {
+                            ui.label(small("MODE"));
+                            ui.selectable_value(&mut tool, Tool::Mouse, "Mouse");
+                            ui.selectable_value(&mut tool, Tool::Draw, "Draw");
+                            ui.selectable_value(&mut tool, Tool::Midi, "MIDI");
+                        });
+                        if tool != self.tool {
+                            self.select_tool(tool);
+                            ctx.request_repaint();
+                            return;
+                        }
+                        ui.add_space(3.);
                         ui.horizontal(|ui| {
                             let name = self
                                 .selected
@@ -160,7 +198,9 @@ impl App {
                                 .add_enabled(
                                     online || self.selected.is_some(),
                                     control(
-                                        if online { "Disconnect" } else { "Connect" },
+                                        if self.tool == Tool::Midi {
+                                            if online { "Close input" } else { "Monitor" }
+                                        } else if online { "Disconnect" } else { "Connect" },
                                         INK,
                                         106.,
                                     ),
@@ -170,11 +210,23 @@ impl App {
                                 self.connect(ctx);
                             }
                         });
+                        if self.connected.is_some() {
+                            self.pad_hint(ui);
+                        }
                         ui.add_space(2.);
+                        if self.tool == Tool::Midi {
+                            self.midi_panel(ui);
+                            return;
+                        }
                         self.surface(ui);
                         ui.horizontal(|ui| {
                             let [left, right] = self.session.clicks;
-                            ui.label(small(format!("LEFT    {left}        RIGHT    {right}")));
+                            if self.session.cfg.draw {
+                                let pen = if self.session.pad.drawing { "PEN DOWN" } else { "PEN UP" };
+                                ui.label(small(format!("{pen}       STROKES    {}", self.session.strokes)));
+                            } else {
+                                ui.label(small(format!("LEFT    {left}        RIGHT    {right}")));
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -183,6 +235,7 @@ impl App {
                                             format!("CH {ch}    CC {cc}    {v:03}")
                                         }
                                         None if online => "Listening for MIDI".into(),
+                                        _ if self.session.cfg.draw => "Drag to preview your stroke".into(),
                                         _ => "Drag on the pad or tap a click zone".into(),
                                     };
                                     ui.label(small(text));
@@ -193,7 +246,7 @@ impl App {
                         let prev = self.session.cfg;
                         ui.add_enabled_ui(!live, |ui| {
                             let cfg = &mut self.session.cfg;
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(small("POINTER"));
                                 ui.selectable_value(&mut cfg.mode, Mode::Relative, "Relative");
                                 ui.selectable_value(&mut cfg.mode, Mode::Absolute, "Absolute");
@@ -208,9 +261,12 @@ impl App {
                                 } else {
                                     ui.label("Map pad to display");
                                 }
+                                ui.checkbox(&mut cfg.smooth, "Smooth").on_hover_text(
+                                    "Dampen small motions during touch. Each new touch starts fresh.",
+                                );
                             });
                             ui.horizontal(|ui| {
-                                ui.label(small("SOURCE"));
+                                ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
                                 egui::ComboBox::from_id_salt("group")
                                     .selected_text(GROUPS[cfg.group])
                                     .width(91.)
@@ -229,9 +285,16 @@ impl App {
                                         }
                                     });
                                 ui.checkbox(&mut cfg.flip_y, "Flip Y");
-                                ui.checkbox(&mut cfg.flip_depth, "Swap clicks");
+                                if !cfg.draw {
+                                    ui.checkbox(&mut cfg.flip_depth, "Swap clicks");
+                                }
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if cfg.draw {
+                                    ui.label(small("FX DEPTH OFF"));
+                                    ui.label("Touch to draw. Lift to release left.");
+                                    return;
+                                }
                                 ui.label(small("FX DEPTH"));
                                 ui.selectable_value(&mut cfg.strip, StripMode::Tap, "Tap");
                                 ui.selectable_value(
@@ -260,7 +323,7 @@ impl App {
                                 .add_enabled(
                                     live || self.can_arm(),
                                     control(
-                                        if live { "Stop mouse" } else { "Enable mouse" },
+                                        if live { "Stop mouse" } else if self.session.cfg.draw { "Enable drawing" } else { "Enable mouse" },
                                         if live { DANGER } else { GREEN },
                                         145.,
                                     ),
@@ -269,12 +332,22 @@ impl App {
                             {
                                 self.toggle();
                             }
-                            let hint = if live && self.session.xy.live {
+                            let hint = if self.session.pad.interrupted {
+                                "Stroke paused for safety. Lift completely before drawing again."
+                            } else if live && self.session.cfg.draw {
+                                "Left press on touch. Lift to release. Esc stops here."
+                            } else if live && self.session.xy.live {
                                 "XY tracking. Pause to reposition. Esc stops control here."
                             } else if live {
                                 "Esc stops control while this window is focused."
+                            } else if !online && self.session.cfg.draw {
+                                "Preview only. Drag on the pad to try a stroke."
                             } else if !online {
                                 "Preview only. Connect an NTS-3 to enable the mouse."
+                            } else if self.session.cfg.draw && self.session.preview_ready() {
+                                "Ready. Position your canvas before drawing."
+                            } else if self.session.cfg.draw {
+                                "Draw needs touch and lift. Try one stroke with a full lift."
                             } else if self.session.xy_ready() {
                                 "Full XY travel verified. Pause to reposition."
                             } else if self.session.pad.down {
@@ -286,7 +359,7 @@ impl App {
                             } else if self.session.monitor.is_empty() {
                                 "Waiting for pad data. On Windows, try MIDIIN2."
                             } else if !self.can_arm() {
-                                "Move both axes and lift. Check Source and Channel."
+                                "Move both axes and lift. Check CC group and channel."
                             } else if self.session.cfg.strip==StripMode::Off {
                                 "Preview ready. Only the pointer will move."
                             } else {
@@ -302,29 +375,215 @@ impl App {
                             );
                         });
                         if online {
-                            ui.collapsing("MIDI monitor", |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(small("Last 32 controls on this port, newest first"));
-                                    if ui.add_enabled(!self.session.monitor.is_empty(),Button::new("Copy trace"))
-                                        .on_hover_text("Copy time, MIDI channel, controller and value as CSV, oldest first")
-                                        .clicked() {
-                                        ui.ctx().copy_text(self.session.trace_csv());
-                                    }
-                                });
-                                for (ms, ch, cc, v) in self.session.monitor.iter().rev() {
-                                    ui.monospace(format!(
-                                        "{ms:>7} ms    CH {ch:>2}    CC {cc:>3}    {v:>3}"
-                                    ));
-                                }
-                            });
+                            self.monitor_panel(ui);
                         }
                     });
             });
     }
 
+    fn monitor_panel(&self, ui: &mut Ui) {
+        ui.collapsing("MIDI monitor", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(small(
+                    "All groups and channels · Last 32 controls, newest first",
+                ));
+                if ui
+                    .add_enabled(!self.session.monitor.is_empty(), Button::new("Copy trace"))
+                    .on_hover_text(
+                        "Copy time, MIDI channel, controller and value as CSV, oldest first",
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(self.session.trace_csv());
+                }
+            });
+            for (ms, ch, cc, v) in self.session.monitor.iter().rev() {
+                ui.monospace(format!("{ms:>7} ms    CH {ch:>2}    CC {cc:>3}    {v:>3}"));
+            }
+        });
+    }
+
+    fn midi_panel(&mut self, ui: &mut Ui) {
+        let forwarding = self.router.sent().is_some();
+        ui.separator();
+        if self.connected.is_none() {
+            ui.label(
+                "Use the NTS-3 directly in your DAW, or choose Monitor here to route its controls.",
+            );
+        } else {
+            ui.label("Listen to the destination in your DAW. Disable its direct NTS-3 input to avoid duplicates.");
+        }
+        ui.add_space(5.);
+        let cfg = &mut self.session.cfg;
+        let old = *cfg;
+        let router = &mut self.router;
+        ui.add_enabled_ui(!forwarding, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
+                egui::ComboBox::from_id_salt("midi-group")
+                    .selected_text(GROUPS[cfg.group])
+                    .width(95.)
+                    .show_ui(ui, |ui| {
+                        for (i, name) in GROUPS.iter().enumerate() {
+                            ui.selectable_value(&mut cfg.group, i, *name);
+                        }
+                    });
+                ui.label("Input channel");
+                ui.add(egui::DragValue::new(&mut cfg.channel).range(1..=16));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(small("OUTPUT"));
+                let label = router
+                    .selected
+                    .as_ref()
+                    .map_or("Select an existing MIDI port", |p| p.name.as_str());
+                egui::ComboBox::from_id_salt("midi-output")
+                    .selected_text(label)
+                    .width((ui.available_width() - 305.).clamp(150., 355.))
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        if router.ports.is_empty() {
+                            ui.label("No MIDI destinations found.");
+                        }
+                        for p in &router.ports {
+                            let safe =
+                                self.connected.as_ref().is_some_and(|link| {
+                                    crate::output::safe_route(&link.port.name, p)
+                                }) && router
+                                    .ports
+                                    .iter()
+                                    .filter(|other| p.name.eq_ignore_ascii_case(&other.name))
+                                    .count()
+                                    == 1;
+                            ui.add_enabled_ui(safe, |ui| {
+                                ui.selectable_value(&mut router.selected, Some(p.clone()), &p.name);
+                            });
+                        }
+                    });
+                if ui.button("Rescan").clicked() {
+                    self.error = router.refresh().err().map(|e| e.to_string());
+                }
+                ui.label("Channel");
+                ui.add(egui::DragValue::new(&mut router.map.channel).range(1..=16));
+            });
+        });
+        if old != *cfg {
+            router.values = [None; 4];
+        }
+        ui.add_space(6.);
+        let base = cfg.base();
+        let source = [base, base + 1, base + 2, cfg.touch()];
+        let defaults = crate::mapping::Mapping::default();
+        let width = (ui.available_width() - 349.).clamp(82., 292.);
+        egui::Grid::new("midi-cc-grid")
+            .spacing([16., 6.])
+            .show(ui, |ui| {
+                for title in ["CONTROL", "INPUT", "VALUE", "SEND", "OUTPUT"] {
+                    ui.label(small(title));
+                }
+                ui.end_row();
+                for (i, name) in ["Pad X", "Pad Y", "FX DEPTH", "Touch"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    ui.strong(name);
+                    ui.monospace(format!("CC {:03}", source[i]));
+                    let value = router.values[i];
+                    let (meter, _) = ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+                    ui.painter()
+                        .rect_filled(meter, 5., Color::from_rgb(222, 229, 228));
+                    if let Some(v) = value
+                        && v != 0
+                    {
+                        let mut fill = meter;
+                        fill.set_width(width * f32::from(v) / 127.);
+                        ui.painter()
+                            .rect_filled(fill, 5., if i == 2 { ORANGE } else { MINT });
+                    }
+                    ui.painter().text(
+                        meter.center(),
+                        Align2::CENTER_CENTER,
+                        value.map_or("–".to_owned(), |v| v.to_string()),
+                        FontId::monospace(12.),
+                        INK,
+                    );
+                    let target = &mut router.map.targets[i];
+                    let mut enabled = target.is_some();
+                    if ui
+                        .add_enabled(!forwarding, egui::Checkbox::without_text(&mut enabled))
+                        .on_hover_text(format!("Send {name}"))
+                        .changed()
+                    {
+                        *target = if enabled { defaults.targets[i] } else { None };
+                    }
+                    if let Some(v) = target {
+                        ui.add_enabled(
+                            !forwarding,
+                            egui::DragValue::new(v).range(0..=119).prefix("CC "),
+                        );
+                    } else {
+                        ui.label("Off");
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.add_space(8.);
+        ui.separator();
+        let validation = router.map.validate().err();
+        let safe = self
+            .connected
+            .as_ref()
+            .zip(router.selected.as_ref())
+            .map(|(link, p)| crate::output::safe_route(&link.port.name, p));
+        ui.horizontal_wrapped(|ui| {
+            if let Some(n) = router.sent() {
+                if ui.add(control("Stop forwarding", DANGER, 164.)).clicked() {
+                    router.stop();
+                }
+                ui.label(format!("{n} messages sent"));
+            } else {
+                if ui
+                    .add_enabled(
+                        safe == Some(true) && validation.is_none(),
+                        control("Start forwarding", GREEN, 164.),
+                    )
+                    .clicked()
+                    && let Some(link) = &self.connected
+                {
+                    self.error = router
+                        .start(&link.port.name, *cfg)
+                        .err()
+                        .map(|e| e.to_string());
+                }
+                if ui.button("Reset mapping").clicked() {
+                    router.map = defaults;
+                    self.error = None;
+                }
+                if let Some(e) = validation {
+                    ui.colored_label(DANGER, e.to_string());
+                } else if safe == Some(false) {
+                    ui.colored_label(DANGER, "Choose a different output to avoid feedback.");
+                }
+            }
+        });
+        if let Some(e) = &self.error {
+            ui.colored_label(DANGER, e);
+        }
+        ui.label(small(
+            "7-bit CC only   ·   Desktop control off   ·   Esc stops forwarding here",
+        ));
+        #[cfg(target_os = "windows")]
+        ui.label(small(
+            "Use a dedicated output. Closing a shared MIDI port can interrupt playing notes.",
+        ));
+        if self.connected.is_some() {
+            self.monitor_panel(ui);
+        }
+    }
+
     fn surface(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
-        let h = (ui.available_height() - 248.).clamp(173., 390.);
+        let h = (ui.available_height() - 236.).clamp(165., 355.);
         let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let strip = Rect::from_min_size(r.min, vec2(107., h));
         let xy = Rect::from_min_max(pos2(strip.right() + 9., r.top()), r.max);
@@ -378,7 +637,7 @@ impl App {
             strip.max,
         );
         let mut zones = [("Right", ORANGE), ("Left", MINT)];
-        if cfg.strip == StripMode::Off {
+        if cfg.draw || cfg.strip == StripMode::Off {
             zones = [("Off", Color::from_rgb(187, 201, 206)); 2];
         }
         if cfg.flip_depth {
@@ -445,6 +704,15 @@ impl App {
         let [x, y] = self.session.preview_pointer();
         let cursor = at(xy.shrink(14.), [x, y]);
         let color = if self.desktop.is_some() { ORANGE } else { MINT };
+        if cfg.draw && self.session.trail.len() > 1 {
+            let points = self
+                .session
+                .trail
+                .iter()
+                .map(|&v| at(xy.shrink(14.), v))
+                .collect();
+            p.add(egui::Shape::line(points, Stroke::new(2.5_f32, color)));
+        }
         p.circle_stroke(cursor, 12., Stroke::new(1.5_f32, color));
         p.circle_filled(cursor, 5., color);
         if self.session.pad.down
@@ -569,6 +837,36 @@ mod simulator {
             frame(&mut app, &ctx, press(pos, false));
             assert_eq!(app.session.clicks, counts);
             assert!(app.desktop.is_none() && !app.can_arm());
+        }
+    }
+
+    #[test]
+    fn changing_tools_clears_strokes_and_never_routes_automatically() {
+        let (mut app, ctx) = demo();
+        for mode in [Tool::Draw, Tool::Midi, Tool::Mouse] {
+            app.select_tool(mode);
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(708., 614.))),
+                    ..Default::default()
+                },
+                |ctx| app.draw(ctx),
+            );
+            assert!(app.router.sent().is_none() && app.connected.is_none());
+            assert!(app.desktop.is_none() && !app.can_arm());
+            assert_eq!(app.session.cfg.draw, mode == Tool::Draw);
+            assert!(app.session.trail.is_empty());
+            if mode == Tool::Draw {
+                let strip = frame(&mut app, &ctx, vec![]);
+                let from = strip.center() + vec2(180., 0.);
+                let to = from + vec2(120., -50.);
+                frame(&mut app, &ctx, press(from, true));
+                frame(&mut app, &ctx, vec![Event::PointerMoved(to)]);
+                frame(&mut app, &ctx, press(to, false));
+                assert_eq!(app.session.strokes, 1);
+                assert!(!app.session.pad.drawing);
+                assert!(app.session.trail.len() >= 2);
+            }
         }
     }
 

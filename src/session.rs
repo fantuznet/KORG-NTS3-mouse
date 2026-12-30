@@ -24,6 +24,9 @@ pub struct Session {
     pub cfg: Config,
     pub pointer: [f32; 2],
     pub clicks: [u32; 2],
+    pub strokes: u32,
+    pub trail: VecDeque<[f32; 2]>,
+    tracing: bool,
     pub monitor: VecDeque<(u64, u8, u8, u8)>,
     pub last_used: Instant,
     since: Instant,
@@ -38,6 +41,9 @@ impl Session {
             cfg,
             pointer: [0.5, 0.5],
             clicks: [0; 2],
+            strokes: 0,
+            trail: VecDeque::new(),
+            tracing: false,
             monitor: VecDeque::with_capacity(32),
             last_used: since,
             since,
@@ -54,7 +60,7 @@ impl Session {
     }
 
     pub fn xy_ready(&self) -> bool {
-        self.xy.ready()
+        !self.cfg.draw && self.xy.ready()
     }
 
     pub fn preview_pointer(&self) -> [f32; 2] {
@@ -80,16 +86,48 @@ impl Session {
         csv
     }
 
+    // Inspect the raw input without changing the active filter. A second
+    // group should never override a matching stream. Ignore freeze, on/off
+    // and effect selection messages, which are not pad coordinates.
+    pub fn other_pad(&self) -> Option<(usize, u8)> {
+        let mut alternative = None;
+        for &(_, channel, cc, _) in self.monitor.iter().rev() {
+            for group in 0..crate::pad::GROUPS.len() {
+                let cfg = Config { group, ..self.cfg };
+                if cc != cfg.touch() && !matches!(cc.checked_sub(cfg.base()), Some(0 | 1 | 32 | 33))
+                {
+                    continue;
+                }
+                if group == self.cfg.group && channel == self.cfg.channel {
+                    return None;
+                }
+                alternative.get_or_insert((group, channel));
+            }
+        }
+        alternative
+    }
+
     pub fn flush_delay(&self, now: Instant) -> Option<Duration> {
+        let elapsed = now.saturating_duration_since(self.since).as_millis() as u64;
+        let watchdog = if self.cfg.draw {
+            self.pad.draw_remaining(elapsed).map(Duration::from_millis)
+        } else {
+            None
+        };
         self.pending_since
             .map(|first| PAIR_WINDOW.saturating_sub(now.saturating_duration_since(first)))
             .into_iter()
             .chain(self.xy.delay(now))
+            .chain(watchdog)
             .min()
     }
 
     fn flush_due(&mut self, at: Instant, out: &mut Vec<Action>) -> Result<()> {
         self.xy.settle(at);
+        if self.cfg.draw {
+            let elapsed = at.saturating_duration_since(self.since).as_millis() as u64;
+            self.pad.check_draw(elapsed, out);
+        }
         if let Some(first) = self.pending_since {
             let age = at.saturating_duration_since(first);
             ensure!(age <= MAX_AGE, "Stale pointer data. Reconnect to continue.");
@@ -99,6 +137,21 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    pub fn monitor_control(&mut self, at: Instant, msg: Message) -> bool {
+        let Message::Cc { ch, cc, value } = msg else {
+            return false;
+        };
+        if at <= self.since {
+            return false;
+        }
+        if self.monitor.len() == 32 {
+            self.monitor.pop_front();
+        }
+        self.monitor
+            .push_back(((at - self.since).as_millis() as u64, ch, cc, value));
+        true
     }
 
     // Validate the entire batch before passing anything to the desktop.
@@ -118,12 +171,7 @@ impl Session {
             }
             self.flush_due(at, &mut out)?;
             let elapsed = (at - self.since).as_millis() as u64;
-            if let Message::Cc { ch, cc, value } = msg {
-                if self.monitor.len() == 32 {
-                    self.monitor.pop_front();
-                }
-                self.monitor.push_back((elapsed, ch, cc, value));
-            }
+            self.monitor_control(at, msg);
             self.xy.observe(self.cfg, at, msg, &mut out);
             self.pad.input(self.cfg, elapsed, msg, &mut out);
             if self.pad.pending_xy() {
@@ -143,6 +191,18 @@ impl Session {
                     }
                 }
                 Action::Click(click) => self.clicks[usize::from(click == Click::Right)] += 1,
+                Action::LeftDown => {
+                    self.strokes += 1;
+                    self.trail.clear();
+                    self.tracing = true;
+                }
+                Action::LeftUp => self.tracing = false,
+            }
+            if self.tracing {
+                if self.trail.len() == 512 {
+                    self.trail.pop_front();
+                }
+                self.trail.push_back(self.pointer);
             }
         }
         Ok(out)

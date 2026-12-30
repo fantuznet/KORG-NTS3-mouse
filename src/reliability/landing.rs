@@ -68,3 +68,49 @@ fn absolute_lift_holds_position_until_next_touch() {
     assert_eq!(r.sink.0.len(), 1);
     assert_position(&r, [115. / 127., 1. - 10. / 127.]);
 }
+
+#[test]
+fn smooth_suppresses_fine_chatter_without_swallowing_slow_motion() {
+    let mut r = Rig::new(Config {
+        smooth: true,
+        ..Config::default()
+    });
+    frame(
+        &mut r,
+        10,
+        &[(102, 127), (12, 60), (44, 0), (13, 60), (45, 0)],
+    );
+    for (i, v) in [16, 0, 16, 0, 16].into_iter().enumerate() {
+        frame(&mut r, 30 + i as u64 * 20, &[(44, v)]);
+    }
+    assert!(r.sink.0.is_empty());
+    for (i, v) in [32, 48, 64, 80, 96].into_iter().enumerate() {
+        frame(&mut r, 140 + i as u64 * 20, &[(44, v)]);
+    }
+    let [x, y] = r.session.pointer;
+    assert!(x > 0.502 && x < 0.506);
+    assert_eq!(y, 0.5);
+}
+
+#[test]
+fn smooth_never_interpolates_across_a_lift() {
+    for mode in [Mode::Relative, Mode::Absolute] {
+        let mut r = Rig::new(Config {
+            smooth: true,
+            mode,
+            ..Config::default()
+        });
+        frame(&mut r, 10, &[(102, 127), (12, 8), (13, 11)]);
+        frame(&mut r, 30, &[(12, 47), (13, 51), (102, 0)]);
+        let landed = r.session.pointer;
+        r.sink.0.clear();
+        frame(&mut r, 60, &[(102, 127), (12, 124), (13, 122)]);
+        if mode == Mode::Relative {
+            assert!(r.sink.0.is_empty());
+            assert_position(&r, landed);
+        } else {
+            assert_eq!(r.sink.0.len(), 1);
+            assert_position(&r, [124. / 127., 1. - 122. / 127.]);
+        }
+    }
+}

@@ -5,7 +5,50 @@ use crate::input::{Capture, Inbox, Output};
 use crate::pad::{Action, Click, Config, GROUPS, Message, Mode, StripMode};
 use proptest::prelude::*;
 
+mod draw;
 mod landing;
+
+#[test]
+fn offer_only_observed_pad_groups_and_never_auto_switch() {
+    for group in 0..GROUPS.len() {
+        let cfg = Config {
+            group,
+            channel: 7,
+            ..Config::default()
+        };
+        let mut r = Rig::new(cfg);
+        let other = (group + 1) % GROUPS.len();
+        let other_cfg = Config {
+            group: other,
+            ..cfg
+        };
+        for cc in [14, 80, 101, 103, 105, 106, 119] {
+            r.receive(1, &[0xb0, cc, 64]);
+        }
+        r.poll(6).unwrap();
+        assert_eq!(r.session.other_pad(), None);
+        for (t, cc) in [
+            other_cfg.touch(),
+            other_cfg.base(),
+            other_cfg.base() + 1,
+            other_cfg.base() + 32,
+            other_cfg.base() + 33,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r.receive(10 + t as u64, &[0xb0, cc, 127]);
+        }
+        r.poll(20).unwrap();
+        assert_eq!(r.session.other_pad(), Some((other, 1)));
+        assert_eq!(r.session.cfg, cfg);
+        assert!(r.sink.0.is_empty());
+        r.receive(25, &[0xb6, cfg.base(), 60]);
+        r.receive(26, &[0xb0, other_cfg.base(), 60]);
+        r.poll(30).unwrap();
+        assert_eq!(r.session.other_pad(), None);
+    }
+}
 
 #[derive(Default)]
 struct Recorder(Vec<Action>);
