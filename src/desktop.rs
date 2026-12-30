@@ -1,4 +1,5 @@
 //! Desktop access is constructed only on explicit activation after MIDI preview.
+use crate::area::Area;
 use crate::pad::{Action, Click, Mode};
 use anyhow::{Context, Result, ensure};
 use enigo::{Button, Coordinate, Direction, Enigo, Mouse, Settings};
@@ -6,10 +7,17 @@ use enigo::{Button, Coordinate, Direction, Enigo, Mouse, Settings};
 #[derive(Default)]
 struct Pixels {
     carry: [f32; 2],
+    area: Area,
 }
 
 impl Pixels {
     fn map(&mut self, mode: Mode, point: [f32; 2], size: [i32; 2]) -> [i32; 2] {
+        // Keep the whole NTS-3 surface available. Crop only the final
+        // destination, after smoothing and before rounding to pixels.
+        let point = match mode {
+            Mode::Absolute => self.area.map(point),
+            Mode::Relative => point,
+        };
         std::array::from_fn(|i| {
             let scaled = point[i] * (size[i] - 1) as f32;
             match mode {
@@ -33,7 +41,7 @@ pub struct Desktop<M: Mouse = Enigo> {
 }
 
 impl Desktop {
-    pub fn open() -> Result<Self> {
+    pub fn open(area: Area) -> Result<Self> {
         #[cfg(target_os = "linux")]
         ensure!(
             !std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
@@ -53,7 +61,10 @@ impl Desktop {
         Ok(Self {
             mouse,
             screen: [w, h],
-            pixels: Pixels::default(),
+            pixels: Pixels {
+                area,
+                ..Pixels::default()
+            },
             held: None,
         })
     }
@@ -250,6 +261,19 @@ mod tests {
         let mut p = Pixels::default();
         assert_eq!(p.map(Mode::Absolute, [0., 1.], [1920, 1080]), [0, 1079]);
         assert_eq!(p.map(Mode::Absolute, [1., 0.], [1920, 1080]), [1919, 0]);
+    }
+
+    #[test]
+    fn absolute_area_maps_to_pixels_without_scaling_relative_deltas() {
+        let mut p = Pixels::default();
+        p.area.set_size([50, 25]);
+        let screen = [1601, 1201];
+        assert_eq!(p.map(Mode::Absolute, [0., 0.], screen), [400, 450]);
+        assert_eq!(p.map(Mode::Absolute, [1., 1.], screen), [1200, 750]);
+        assert_eq!(p.map(Mode::Relative, [-0.5, 0.25], screen), [-800, 300]);
+        p.area.place([1., 1.]);
+        assert_eq!(p.map(Mode::Absolute, [1., 1.], screen), [1600, 1200]);
+        assert_eq!(p.map(Mode::Absolute, [0., 0.], screen), [800, 900]);
     }
 
     #[test]

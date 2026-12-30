@@ -87,6 +87,28 @@ starts a separate stroke. **Relative** instead starts each stroke at the
 current cursor, so you can reposition your finger without crossing the page.
 The preview shows the latest stroke (up to 512 points) and pen state.
 
+### Fit the pad to a smaller drawing area
+
+In **Draw → Absolute**, start with **25%**. The entire pad now covers
+one quarter of the main display's width and height. On a 1920 × 1080
+display that is about 480 × 270 pixels. The same finger movement travels
+one quarter as far. **50%** gives you more room and **Full** restores the
+default.
+
+1. Click or drag on the **Main display** map to position the rectangle.
+   Use **Centre** to bring it back to the middle.
+2. Drag or type **Width** and **Height** independently from 10% to 100%.
+   For a nearly square area on a 16:9 screen, try 28% wide and 50% high.
+3. Make a preview stroke and lift. The large grid shows your movement on
+   the pad. The small map shows where the pointer will land on the display.
+   Check that your drawing area fits inside the canvas before enabling.
+
+The map is a diagram. The app does not capture the desktop or track
+canvas windows. Stop drawing before changing the area. Each adjustment
+requires a fresh preview stroke. The area lasts until you close the app
+and applies only to absolute drawing. Mouse mode, relative drawing and
+MIDI use their usual ranges.
+
 ### Move without drawing
 
 | In Draw mode | What happens |
@@ -107,7 +129,7 @@ to these keys. Mouse mode and MIDI forwarding ignore these shortcuts.
 
 To draw on the desktop, connect and complete a stroke with a real touch and
 lift. Open a blank canvas, choose **Enable drawing** and bring the canvas
-to the front with your normal mouse. The pad covers the display, including
+to the front with your normal mouse. The default full display includes
 toolbars. FX DEPTH clicks and coordinate-only activation are disabled in Draw.
 Stop with **Stop mouse** or **Esc** while the adapter has focus.
 
@@ -237,7 +259,7 @@ cargo run --locked --release
 
 For an isolated window test run `cargo run --locked --release -- --smoke-window`
 to check the pad and click zones. Use `--smoke-draw` for the Draw preview
-with both FX DEPTH zones off. Both tests leave MIDI and desktop control
+with the 25% area selected. Both tests leave MIDI and desktop control
 closed. Add `--snapshot` to save the app window to a new `nts3-preview.png`
 in the current directory.
 
