@@ -69,6 +69,23 @@ fn control(label: &str, color: Color, width: f32) -> Button<'_> {
 }
 
 impl App {
+    fn pad_hint(&mut self, ui: &mut Ui) {
+        if let Some((group, channel)) = self.session.other_pad() {
+            let name = GROUPS[group];
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(GREEN, format!("Incoming pad   {name} · CH {channel}"));
+                if self.desktop.is_none()
+                    && self.router.sent().is_none()
+                    && ui.button("Use this input").clicked()
+                {
+                    self.stop();
+                    self.session.cfg.group = group;
+                    self.session.cfg.channel = channel;
+                }
+            });
+        }
+    }
+
     pub fn draw(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(PAPER).inner_margin(22))
@@ -193,6 +210,9 @@ impl App {
                                 self.connect(ctx);
                             }
                         });
+                        if self.connected.is_some() {
+                            self.pad_hint(ui);
+                        }
                         ui.add_space(2.);
                         if self.tool == Tool::Midi {
                             self.midi_panel(ui);
@@ -246,7 +266,7 @@ impl App {
                                 );
                             });
                             ui.horizontal(|ui| {
-                                ui.label(small("SOURCE"));
+                                ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
                                 egui::ComboBox::from_id_salt("group")
                                     .selected_text(GROUPS[cfg.group])
                                     .width(91.)
@@ -339,7 +359,7 @@ impl App {
                             } else if self.session.monitor.is_empty() {
                                 "Waiting for pad data. On Windows, try MIDIIN2."
                             } else if !self.can_arm() {
-                                "Move both axes and lift. Check Source and Channel."
+                                "Move both axes and lift. Check CC group and channel."
                             } else if self.session.cfg.strip==StripMode::Off {
                                 "Preview ready. Only the pointer will move."
                             } else {
@@ -364,7 +384,9 @@ impl App {
     fn monitor_panel(&self, ui: &mut Ui) {
         ui.collapsing("MIDI monitor", |ui| {
             ui.horizontal(|ui| {
-                ui.label(small("Last 32 controls on this port, newest first"));
+                ui.label(small(
+                    "All groups and channels · Last 32 controls, newest first",
+                ));
                 if ui
                     .add_enabled(!self.session.monitor.is_empty(), Button::new("Copy trace"))
                     .on_hover_text(
@@ -397,7 +419,7 @@ impl App {
         let router = &mut self.router;
         ui.add_enabled_ui(!forwarding, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(small("SOURCE"));
+                ui.label(small("CC GROUP")).on_hover_text("Filters incoming pad controls. Start with Total FX. This does not change the instrument.");
                 egui::ComboBox::from_id_salt("midi-group")
                     .selected_text(GROUPS[cfg.group])
                     .width(95.)

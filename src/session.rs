@@ -86,6 +86,27 @@ impl Session {
         csv
     }
 
+    // Inspect the raw input without changing the active filter. A second
+    // group should never override a matching stream. Ignore freeze, on/off
+    // and effect selection messages, which are not pad coordinates.
+    pub fn other_pad(&self) -> Option<(usize, u8)> {
+        let mut alternative = None;
+        for &(_, channel, cc, _) in self.monitor.iter().rev() {
+            for group in 0..crate::pad::GROUPS.len() {
+                let cfg = Config { group, ..self.cfg };
+                if cc != cfg.touch() && !matches!(cc.checked_sub(cfg.base()), Some(0 | 1 | 32 | 33))
+                {
+                    continue;
+                }
+                if group == self.cfg.group && channel == self.cfg.channel {
+                    return None;
+                }
+                alternative.get_or_insert((group, channel));
+            }
+        }
+        alternative
+    }
+
     pub fn flush_delay(&self, now: Instant) -> Option<Duration> {
         let elapsed = now.saturating_duration_since(self.since).as_millis() as u64;
         let watchdog = if self.cfg.draw {

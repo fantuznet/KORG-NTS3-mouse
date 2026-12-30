@@ -24,9 +24,8 @@ lift and both axis directions. Test the strip in preview before enabling clicks.
    Slide diagonally across the XY pad and lift. If **XY PREVIEW** appears,
    go from one corner to the opposite corner in a single stroke and pause
    for a quarter second. Check that the dot stays where you left it.
-   If nothing moves, expand **MIDI monitor**
-   and compare the channel and CC numbers with the table below. Try the
-   corresponding FX slot. Only one group controls the pointer at a time.
+   If the detected pad group or channel differs, choose **Use this input**.
+   Repeat the stroke to verify the new input.
 4. Verify direction with **Flip Y** and **Swap clicks**. Each change resets
    the preview. Check both counters, then slide and lift on the real pad to
    unlock **Enable mouse**. Choose it only when you want desktop control.
@@ -181,6 +180,14 @@ creating a desktop controller. Add `--snapshot` to write the app window to
 a new `nts3-preview.png` in the current directory.
 
 ## MIDI reference
+
+**CC group** filters controller numbers within a MIDI channel. It does
+not change the instrument's bank or the outgoing signal. All four physical
+recordings on the Windows test kit carried **Total FX** pad data on channel 1.
+Use FX 1–4 only when the incoming CC numbers match those rows. The monitor
+shows all groups and channels on the port. The app suggests a different
+input if the recent pad traffic misses the selected filter. It never changes
+the filter on its own or copies Total FX into the other four groups.
 
 | Group | X / Y / Depth | Fine X / Y / Depth | Touch |
 | --- | --- | --- | --- |
