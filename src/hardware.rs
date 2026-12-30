@@ -177,6 +177,7 @@ pub fn run(seconds: u64) -> Result<()> {
     let mut check = Check::new(start);
     let mut last_check = start;
     let mut reported_xy = false;
+    let mut warned = false;
     let mut last_state = (check.swipes, check.isolated, check.sequence);
     while start.elapsed() < Duration::from_secs(seconds) {
         if last_check.elapsed() >= Duration::from_secs(1) {
@@ -187,11 +188,15 @@ pub fn run(seconds: u64) -> Result<()> {
             last_check = Instant::now();
         }
         check.poll(&link.inbox, Instant::now())?;
+        if !warned && check.relative.xy.short_travel {
+            warned = true;
+            println!(
+                "Limited XY travel without CC102. Try opposite corners. If the point springs back, check HOLD and restart with the pad clear."
+            );
+        }
         if !reported_xy && check.relative.xy_ready() {
             reported_xy = true;
-            println!(
-                "XY preview verified without CC102. The app can enable mouse control after a diagonal and a pause. This full test still requires touch and release."
-            );
+            println!("Full XY travel without CC102. This test still requires touch and release.");
         }
         let state = (check.swipes, check.isolated, check.sequence);
         if state != last_state {

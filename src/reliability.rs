@@ -5,6 +5,8 @@ use crate::input::{Capture, Inbox, Output};
 use crate::pad::{Action, Click, Config, GROUPS, Message, Mode, StripMode};
 use proptest::prelude::*;
 
+mod landing;
+
 #[derive(Default)]
 struct Recorder(Vec<Action>);
 impl Output for Recorder {
@@ -399,7 +401,7 @@ proptest! {
 mod coordinate_input {
     use super::*;
 
-    const STROKE: [(u64, u8, u8); 3] = [(20, 20, 30), (40, 40, 45), (60, 70, 60)];
+    const STROKE: [(u64, u8, u8); 3] = [(20, 8, 10), (40, 40, 45), (60, 117, 116)];
 
     fn pair(r: &mut Rig, ms: u64, x: u8, y: u8) {
         r.receive(ms, &[0xb0, 12, x]);
@@ -413,7 +415,7 @@ mod coordinate_input {
             pair(&mut r, ms, x, y);
         }
         let [x, y] = r.session.preview_pointer();
-        assert!((x - 70. / 127.).abs() < 0.01 && (y - (1. - 60. / 127.)).abs() < 0.01);
+        assert!((x - 117. / 127.).abs() < 0.01 && (y - (1. - 116. / 127.)).abs() < 0.01);
         r.poll(300).unwrap();
         assert!(!r.session.xy_ready());
         r.poll(360).unwrap();
@@ -421,6 +423,45 @@ mod coordinate_input {
         assert_eq!(r.session.pointer, [0.5, 0.5]);
         assert!(r.sink.0.is_empty());
         r
+    }
+
+    #[test]
+    fn partial_travel_or_a_spring_back_cannot_unlock_xy_control() {
+        for points in [
+            [(126, 52), (61, 25), (85, 49), (127, 89), (127, 53)],
+            [(60, 26), (75, 41), (88, 59), (104, 77), (127, 89)],
+            [(1, 2), (64, 65), (120, 121), (60, 61), (1, 2)],
+            [(10, 5), (30, 35), (65, 70), (90, 95), (120, 52)],
+        ] {
+            for mode in [Mode::Relative, Mode::Absolute] {
+                let mut r = Rig::new(Config {
+                    mode,
+                    ..Config::default()
+                });
+                for (i, (x, y)) in points.into_iter().enumerate() {
+                    pair(&mut r, 20 + i as u64 * 20, x, y);
+                }
+                r.poll(400).unwrap();
+                assert!(!r.session.xy_ready());
+                assert!(r.session.xy.short_travel);
+                assert!(r.sink.0.is_empty());
+                assert!(r.session.xy.preview.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn last_stroke_must_still_qualify_and_a_reverse_diagonal_can_recover() {
+        let mut r = verified_preview();
+        pair(&mut r, 410, 127, 52);
+        r.poll(700).unwrap();
+        assert!(!r.session.xy_ready() && r.session.xy.short_travel);
+        pair(&mut r, 710, 120, 114);
+        pair(&mut r, 730, 68, 52);
+        pair(&mut r, 750, 24, 18);
+        r.poll(1000).unwrap();
+        assert!(r.session.xy_ready() && !r.session.xy.short_travel);
+        assert!(r.sink.0.is_empty());
     }
 
     #[test]

@@ -276,11 +276,13 @@ impl App {
                             } else if !online {
                                 "Preview only. Connect an NTS-3 to enable the mouse."
                             } else if self.session.xy_ready() {
-                                "XY verified without a touch signal. Pause to reposition."
+                                "Full XY travel verified. Pause to reposition."
                             } else if self.session.pad.down {
                                 "Lift your finger to finish the preview. Check HOLD if it stays down."
+                            } else if self.session.xy.short_travel {
+                                "No lift. Try corner to corner. If it springs back, check HOLD and restart with the pad clear."
                             } else if self.session.xy.preview.is_some() {
-                                "No touch signal. Swipe diagonally, then pause briefly."
+                                "No touch signal. Swipe corner to opposite corner and pause."
                             } else if self.session.monitor.is_empty() {
                                 "Waiting for pad data. On Windows, try MIDIIN2."
                             } else if !self.can_arm() {
@@ -535,7 +537,7 @@ mod simulator {
                 .expect("visible pointer dot")
         };
         let centre = draw(&mut app);
-        let data = [(12, 40), (13, 55), (12, 70), (13, 80), (12, 110), (13, 110)];
+        let data = [(12, 5), (13, 8), (12, 70), (13, 80), (12, 110), (13, 110)];
         let events = data.map(|(cc, value)| (now, Message::Cc { ch: 1, cc, value }));
         assert!(app.session.batch(now, events).unwrap().is_empty());
         let moved = draw(&mut app);

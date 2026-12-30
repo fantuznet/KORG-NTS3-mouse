@@ -5,11 +5,14 @@ use crate::pad::{Action, Config, Message, Mode};
 use std::time::{Duration, Instant};
 
 const PAUSE: Duration = Duration::from_millis(250);
-const MIN_SPAN: u8 = 8;
+// One kit reported half the pad and traced a smooth curve back to the
+// edge on every lift. Check actual displacement across most of each axis.
+const MIN_TRAVEL: u8 = 96;
 
 #[derive(Default)]
 struct Axis {
     last: Option<u8>,
+    first: Option<u8>,
     samples: u128,
 }
 
@@ -20,6 +23,7 @@ impl Axis {
             return false;
         }
         self.last = Some(v);
+        self.first.get_or_insert(v);
         self.samples |= 1u128 << v;
         true
     }
@@ -27,8 +31,10 @@ impl Axis {
     fn swept(&self) -> bool {
         // One bit per possible coarse CC. Repeated endpoints cannot prove a stroke.
         self.samples.count_ones() >= 3
-            && 127 - self.samples.leading_zeros() - self.samples.trailing_zeros()
-                >= u32::from(MIN_SPAN)
+            && self
+                .first
+                .zip(self.last)
+                .is_some_and(|(a, b)| a.abs_diff(b) >= MIN_TRAVEL)
     }
 }
 
@@ -41,6 +47,7 @@ pub struct Coordinates {
     pub explicit_touch: bool,
     pub live: bool,
     verified: bool,
+    pub short_travel: bool,
 }
 
 impl Coordinates {
@@ -55,10 +62,14 @@ impl Coordinates {
 
     pub fn settle(&mut self, at: Instant) {
         if self.delay(at) == Some(Duration::ZERO) {
-            self.verified |= self.axes.iter().all(Axis::swept);
+            if !self.live {
+                self.verified = self.axes.iter().all(Axis::swept);
+                self.short_travel = !self.verified;
+            }
             self.last_change = None;
             self.last_point = None;
             for axis in &mut self.axes {
+                axis.first = None;
                 axis.samples = 0;
             }
         }
