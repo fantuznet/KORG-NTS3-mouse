@@ -13,6 +13,13 @@ pub enum Mode {
     Absolute,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripMode {
+    Tap,
+    CentreReset,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Config {
     pub channel: u8,
@@ -21,7 +28,7 @@ pub struct Config {
     pub speed: f32,
     pub flip_y: bool,
     pub flip_depth: bool,
-    pub centre_reset: bool,
+    pub strip: StripMode,
 }
 
 impl Default for Config {
@@ -33,7 +40,7 @@ impl Default for Config {
             speed: 1.0,
             flip_y: false,
             flip_depth: false,
-            centre_reset: false,
+            strip: StripMode::Tap,
         }
     }
 }
@@ -129,6 +136,10 @@ pub struct Pad {
 }
 
 impl Pad {
+    pub fn pending_xy(&self) -> bool {
+        self.down && self.changed && self.axes.iter().all(|axis| axis.coarse.is_some())
+    }
+
     pub fn position(&self, cfg: Config) -> Option<[f32; 2]> {
         let [x, y] = [self.axes[0].value()?, self.axes[1].value()?];
         Some([x, if cfg.flip_y { y } else { 1.0 - y }])
@@ -142,7 +153,10 @@ impl Pad {
             .replace(at)
             .is_none_or(|t| at.saturating_sub(t) >= DEPTH_GAP_MS);
         let button = zone(depth);
-        if cfg.centre_reset {
+        if cfg.strip == StripMode::Off {
+            return None;
+        }
+        if cfg.strip == StripMode::CentreReset {
             // A full excursion from neutral per click. Lingering in a zone
             // cannot repeat, even if the device only sends changed values.
             let armed = self.ready;
@@ -169,7 +183,9 @@ impl Pad {
                 self.last_xy = None;
                 self.axes = Default::default();
                 self.changed = false;
-            } else if !self.down {
+            } else if value == 127 && !self.down {
+                // The NTS-3's transmitted touch values are 0 and 127.
+                // Other values are not evidence of a new contact.
                 for axis in &mut self.axes {
                     axis.fresh(at);
                 }

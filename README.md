@@ -55,6 +55,10 @@ another tap. Repeating the exact same value may produce no MIDI message.
 move to a click zone. Each subsequent click requires a return to the middle.
 Neither mode holds down a button or attempts multi-touch dragging.
 
+**Off** leaves the pad in movement-only mode. Use it to check tracking on
+the desktop while keeping FX DEPTH clicks disabled. Stop the mouse before
+changing this setting or switching between relative and absolute movement.
+
 ## Platforms and builds
 
 | Platform | Desktop control | Test build |
@@ -93,16 +97,35 @@ a new `nts3-preview.png` in the current directory.
 | FX 3 | 24 / 25 / 26 | 56 / 57 / 58 | 112 |
 | FX 4 | 28 / 29 / 30 | 60 / 61 / 62 | 116 |
 
-The mapper combines coarse and fine XY when present. A nonzero touch starts
-a stroke and zero ends it. Coarse depth chooses the zone. Fine depth alone
-never clicks. Mute, freeze, notes, MIDI clock and other FX groups cannot
-move the pointer or click.
+The [KORG MIDI Implementation](https://www.korg.com/us/support/download/manual/0/934/5270/)
+specifies 127 for touch-on and 0 for touch-off in **transmitted** data.
+Intermediate values cannot start a stroke. The mapper allows up to 4 ms
+after the first complete XY position for fine values to arrive. This keeps
+a stationary touch from looking like a swipe when a redraw splits the pair.
+Touch-off and clicks flush pending position data immediately. Coarse depth
+chooses the zone. Fine depth alone never clicks. Mute, freeze, notes, MIDI
+clock and other FX groups cannot move the pointer or click.
 
 Input loss, a program change on the selected channel, a full queue, stale
 events, a desktop error or five minutes without pointer activity stops live
 control. Reconnection never enables the mouse automatically. The optional
 monitor holds the last 32 control changes in memory, with elapsed time in
 milliseconds. The app does not record audio or write MIDI logs.
+
+When a driver delivers [MIDI Active Sensing](https://midi.org/summary-of-midi-1-0-messages),
+the adapter starts monitoring the link. It treats more than 900 ms without
+any received MIDI traffic as a lost connection. This is an application
+grace period of three nominal intervals, checked on the next poll or packet.
+Drivers that filter the heartbeat can still use the adapter.
+
+### Reproduce a gesture
+
+While connected in preview, expand **MIDI monitor** and choose **Copy trace**
+right after the gesture. This copies up to 32 control changes from the
+selected port, in time order, to the clipboard. Check the channel numbers
+before sharing. The trace contains no device name, note data or wall-clock
+timestamps. See the [fixture guide](tests/fixtures/README.md) for replay
+tests. No recorded messages are ever sent to your desktop.
 
 ## Hardware check before release
 
