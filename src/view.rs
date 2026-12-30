@@ -13,9 +13,10 @@ const GREEN: Color = Color::from_rgb(0, 108, 94);
 const MINT: Color = Color::from_rgb(106, 235, 196);
 const ORANGE: Color = Color::from_rgb(255, 176, 112);
 const DANGER: Color = Color::from_rgb(168, 48, 33);
+const OFF: Color = Color::from_rgb(187, 201, 206);
 
 // Capture the application's own framebuffer before swap. No desktop capture.
-pub fn check_window(image: &egui::ColorImage) -> anyhow::Result<()> {
+pub fn check_window(image: &egui::ColorImage, draw: bool) -> anyhow::Result<()> {
     if std::env::args().any(|s| s == "--snapshot") {
         let file = std::fs::File::create_new("nts3-preview.png")?;
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
@@ -24,7 +25,12 @@ pub fn check_window(image: &egui::ColorImage) -> anyhow::Result<()> {
         let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
         encoder.write_header()?.write_image_data(&bytes)?;
     }
-    for expected in [MINT, ORANGE, INK] {
+    let expected_colors: &[Color] = if draw {
+        &[OFF, INK]
+    } else {
+        &[MINT, ORANGE, INK]
+    };
+    for expected in expected_colors {
         let matches = image
             .pixels
             .iter()
@@ -34,7 +40,7 @@ pub fn check_window(image: &egui::ColorImage) -> anyhow::Result<()> {
                     && c.b().abs_diff(expected.b()) < 6
             })
             .count();
-        anyhow::ensure!(matches > 250, "Missing click zone or pad in preview");
+        anyhow::ensure!(matches > 250, "Missing strip or pad in preview");
     }
     Ok(())
 }
@@ -130,6 +136,8 @@ impl App {
                                         ("MONITORING", MINT, INK)
                                     } else if self.tool == Tool::Midi {
                                         ("INPUT CLOSED", INK, Color::WHITE)
+                                    } else if live && self.session.cfg.draw && self.session.pad.move_only() {
+                                        ("MOVE ONLY", ORANGE, INK)
                                     } else if live && self.session.cfg.draw {
                                         ("DRAW ON", DANGER, Color::WHITE)
                                     } else if live {
@@ -221,7 +229,15 @@ impl App {
                         ui.horizontal(|ui| {
                             let [left, right] = self.session.clicks;
                             if self.session.cfg.draw {
-                                let pen = if self.session.pad.drawing { "PEN DOWN" } else { "PEN UP" };
+                                let pen = if self.session.pad.drawing {
+                                    "PEN DOWN"
+                                } else if self.session.pad.parked() {
+                                    "MOVE ONLY · CTRL"
+                                } else if self.session.pad.move_only() {
+                                    "MOVE ONLY · SHIFT"
+                                } else {
+                                    "PEN UP"
+                                };
                                 ui.label(small(format!("{pen}       STROKES    {}", self.session.strokes)));
                             } else {
                                 ui.label(small(format!("LEFT    {left}        RIGHT    {right}")));
@@ -296,31 +312,38 @@ impl App {
                                     ui.checkbox(&mut cfg.flip_depth, "Swap clicks");
                                 }
                             });
-                            ui.horizontal_wrapped(|ui| {
-                                if cfg.draw {
-                                    ui.label(small("FX DEPTH OFF"));
-                                    ui.label("Touch to draw. Lift to release left.");
-                                    return;
-                                }
-                                ui.label(small("FX DEPTH"));
-                                ui.selectable_value(&mut cfg.strip, StripMode::Tap, "Tap");
-                                ui.selectable_value(
-                                    &mut cfg.strip,
-                                    StripMode::CentreReset,
-                                    "Centre reset",
-                                );
-                                ui.selectable_value(&mut cfg.strip, StripMode::Off, "Off");
-                                ui.label(
-                                    RichText::new(match cfg.strip {
-                                        StripMode::CentreReset => "Touch centre before each click.",
-                                        StripMode::Tap => "Pause 200 ms between taps.",
-                                        StripMode::Off => "Movement only. Clicks disabled.",
-                                    })
-                                    .color(MUTED)
-                                    .size(13.),
-                                );
-                            });
+                            if !cfg.draw {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(small("FX DEPTH"));
+                                    ui.selectable_value(&mut cfg.strip, StripMode::Tap, "Tap");
+                                    ui.selectable_value(
+                                        &mut cfg.strip,
+                                        StripMode::CentreReset,
+                                        "Centre reset",
+                                    );
+                                    ui.selectable_value(&mut cfg.strip, StripMode::Off, "Off");
+                                    ui.label(
+                                        RichText::new(match cfg.strip {
+                                            StripMode::CentreReset => "Touch centre before each click.",
+                                            StripMode::Tap => "Pause 200 ms between taps.",
+                                            StripMode::Off => "Movement only. Clicks disabled.",
+                                        })
+                                        .color(MUTED)
+                                        .size(13.),
+                                    );
+                                });
+                            }
                         });
+                        if self.session.cfg.draw {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(small("PEN UP"));
+                                ui.strong("Shift");
+                                ui.label("Move, release to draw");
+                                ui.separator();
+                                ui.strong("Ctrl");
+                                ui.label("Move until you lift");
+                            });
+                        }
                         if prev != self.session.cfg {
                             self.stop();
                         }
@@ -343,6 +366,10 @@ impl App {
                                 "Release the FX button and pause before starting."
                             } else if self.session.pad.interrupted {
                                 "Stroke paused for safety. Lift completely before drawing again."
+                            } else if self.session.cfg.draw && self.session.pad.parked() {
+                                "Release Ctrl and lift your finger. Touch again to draw."
+                            } else if self.session.cfg.draw && self.session.pad.move_only() {
+                                "Release Shift on the pad to draw from here."
                             } else if live && self.session.cfg.draw {
                                 "Left press on touch. Lift to release. Esc stops here."
                             } else if live && self.session.xy.live {
@@ -467,7 +494,7 @@ impl App {
                 let hint = if ready {
                     "Select with a physical button. Each layout opens in preview."
                 } else if failed {
-                    "Layouts remain locked. Some kits send only pad movements over USB."
+                    "Layouts stay locked. Choose Exit FX layouts to use Mouse, Draw or MIDI."
                 } else {
                     "Mute audio. Tap only the requested button. Keep the pad, strip and knob clear."
                 };
@@ -758,7 +785,7 @@ impl App {
         );
         let mut zones = [("Right", ORANGE), ("Left", MINT)];
         if cfg.draw || cfg.strip == StripMode::Off {
-            zones = [("Off", Color::from_rgb(187, 201, 206)); 2];
+            zones = [("Off", OFF); 2];
         }
         if cfg.flip_depth {
             zones.swap(0, 1);
@@ -807,7 +834,9 @@ impl App {
                 Stroke::new(1.0_f32, grid),
             );
         }
-        let caption = if demo {
+        let caption = if cfg.draw && self.session.pad.move_only() {
+            "XY  /  MOVE ONLY"
+        } else if demo {
             "XY  /  SIMULATOR"
         } else if self.session.xy.live || self.session.xy.preview.is_some() {
             "XY  /  COORDINATES"
@@ -834,7 +863,9 @@ impl App {
             p.add(egui::Shape::line(points, Stroke::new(2.5_f32, color)));
         }
         p.circle_stroke(cursor, 12., Stroke::new(1.5_f32, color));
-        p.circle_filled(cursor, 5., color);
+        if !cfg.draw || !self.session.pad.move_only() {
+            p.circle_filled(cursor, 5., color);
+        }
         if self.session.pad.down
             && let Some(raw) = self.session.pad.position(cfg)
         {
@@ -988,6 +1019,40 @@ mod simulator {
                 assert!(app.session.trail.len() >= 2);
             }
         }
+    }
+
+    #[test]
+    fn draw_preview_reads_only_window_modifiers_and_clears_them_on_exit() {
+        use crate::pen::Lift;
+        let (mut app, ctx) = demo();
+        app.select_tool(Tool::Draw);
+        for (shift, ctrl, expected) in [
+            (true, false, Lift::Shift),
+            (true, true, Lift::Control),
+            (false, false, Lift::None),
+            (false, true, Lift::Control),
+        ] {
+            let _ = ctx.run(
+                RawInput {
+                    modifiers: egui::Modifiers {
+                        shift,
+                        ctrl,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.pump(ctx).unwrap();
+                    app.draw(ctx);
+                },
+            );
+            assert_eq!(app.session.pen_lift, expected);
+            assert_eq!(app.session.pad.move_only(), expected != Lift::None);
+            assert!(app.desktop.is_none() && app.pen_keys.is_none());
+        }
+        app.select_tool(Tool::Mouse);
+        assert!(!app.session.pad.move_only());
+        assert_eq!(app.session.pen_lift, Lift::None);
     }
 
     #[test]

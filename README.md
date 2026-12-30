@@ -87,6 +87,24 @@ starts a separate stroke. **Relative** instead starts each stroke at the
 current cursor, so you can reposition your finger without crossing the page.
 The preview shows the latest stroke (up to 512 points) and pen state.
 
+### Move without drawing
+
+| In Draw mode | What happens |
+| --- | --- |
+| Hold **Shift** | Release the left button and move the pointer freely. Release Shift with your finger still touching to draw from the new position. |
+| Tap or hold **Ctrl** during a touch | Keep moving with the pen up for the rest of that touch. Release Ctrl and lift, then touch again to draw. |
+| Hold both | Ctrl takes priority. Lifting your finger always ends a stroke. |
+
+Try holding Shift before the first touch to position the pen. A hollow
+pointer and **MOVE ONLY** indicate that the button is up. The same keys
+work in relative and absolute Draw mode. Use Ctrl when crossing toolbars.
+On a Mac, use the Control key.
+
+In preview, keep the adapter focused. During live drawing the adapter
+checks just the Shift and Control flags even when the canvas is in front.
+It does not record or suppress keystrokes. Your drawing app may also react
+to these keys. Mouse mode and MIDI forwarding ignore these shortcuts.
+
 To draw on the desktop, connect and complete a stroke with a real touch and
 lift. Open a blank canvas, choose **Enable drawing** and bring the canvas
 to the front with your normal mouse. The pad covers the display, including
@@ -95,7 +113,8 @@ Stop with **Stop mouse** or **Esc** while the adapter has focus.
 
 The adapter releases its button on lift, stop, mode change, disconnect or
 normal exit. A 900 ms pause without movement or a 30 second continuous
-stroke ends the hold as a precaution. Lift before starting again.
+stroke ends the hold as a precaution. If the contact has gone stale when
+you release Shift, the pen stays up. Lift before starting again.
 
 **Smooth** is optional and off by default. It reduces small movements within
 a touch, resets on lift and may introduce slight lag. Relative movement
@@ -216,10 +235,11 @@ cargo test --locked
 cargo run --locked --release
 ```
 
-For an isolated window test run `cargo run --locked --release -- --smoke-window`.
-It checks the rendered pad and both click regions without opening MIDI or
-creating a desktop controller. Add `--snapshot` to write the app window to
-a new `nts3-preview.png` in the current directory.
+For an isolated window test run `cargo run --locked --release -- --smoke-window`
+to check the pad and click zones. Use `--smoke-draw` for the Draw preview
+with both FX DEPTH zones off. Both tests leave MIDI and desktop control
+closed. Add `--snapshot` to save the app window to a new `nts3-preview.png`
+in the current directory.
 
 ## MIDI reference
 

@@ -1,6 +1,8 @@
 //! Pure NTS-3 mapping. Times are monotonic milliseconds at MIDI reception.
 //! Neither the simulator nor these tests need MIDI or desktop permissions.
 
+use crate::pen::Lift;
+
 const PRE_TOUCH_MS: u64 = 40;
 const PAUSE_MS: u64 = 500;
 // Releasing early during a long pause is preferable to leaving a desktop
@@ -138,6 +140,8 @@ pub struct Pad {
     pub down: bool,
     pub drawing: bool,
     pub interrupted: bool,
+    lift: Lift,
+    parked: bool,
     touch_start: u64,
     draw_motion: u64,
     draw_reference: Option<[f32; 2]>,
@@ -151,8 +155,44 @@ pub struct Pad {
 }
 
 impl Pad {
+    pub fn move_only(&self) -> bool {
+        self.lift != Lift::None || self.parked
+    }
+
+    pub fn parked(&self) -> bool {
+        self.parked || self.lift == Lift::Control
+    }
+
+    // Release before processing any queued XY, including a pending fine
+    // pair. Leave the anchor in place for continuous relative motion.
+    pub fn lift_pen(&mut self, lift: Lift, out: &mut Vec<Action>) {
+        if lift != Lift::None {
+            self.lift = lift;
+            self.parked |= self.down && lift == Lift::Control;
+            self.end_draw(out);
+        }
+    }
+
+    // The batch may contain a real pad-up or a final position. Wait until
+    // both are processed before deciding whether Shift can start a new line.
+    pub fn release_keys(&mut self, now: u64, out: &mut Vec<Action>) {
+        if self.lift == Lift::None {
+            return;
+        }
+        self.lift = Lift::None;
+        if !self.down || self.parked || self.interrupted {
+            return;
+        }
+        // A lost lift or a long pause must never become a new click.
+        self.check_draw(now, out);
+        if !self.interrupted && self.anchor.is_some() {
+            self.drawing = true;
+            out.push(Action::LeftDown);
+        }
+    }
+
     pub fn draw_remaining(&self, now: u64) -> Option<u64> {
-        if !self.down || self.interrupted {
+        if !self.down || self.interrupted || self.move_only() {
             return None;
         }
         let idle = DRAW_IDLE_MS.saturating_sub(now.saturating_sub(self.draw_motion));
@@ -223,6 +263,7 @@ impl Pad {
                 self.flush(cfg, out);
                 self.end_draw(out);
                 self.interrupted = false;
+                self.parked = false;
                 self.down = false;
                 self.anchor = None;
                 self.last_xy = None;
@@ -235,6 +276,7 @@ impl Pad {
                     axis.fresh(at);
                 }
                 self.down = true;
+                self.parked = self.lift == Lift::Control;
                 self.touch_start = at;
                 self.draw_motion = at;
                 self.draw_reference = None;
@@ -326,7 +368,7 @@ impl Pad {
         let last = self.anchor.replace(pos);
         // Position before pressing in absolute mode. Relative strokes start
         // at the existing cursor. A retouch never connects two strokes.
-        if cfg.draw && last.is_none() {
+        if cfg.draw && last.is_none() && !self.move_only() {
             if cfg.mode == Mode::Absolute {
                 out.push(Action::Move(Mode::Absolute, pos));
             }

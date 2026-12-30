@@ -18,6 +18,13 @@ png = "0.18"
 # Use Direct3D on Windows, including the Microsoft software adapter on VMs.
 eframe = { version = "0.31.1", default-features = false, features = ["wgpu"] }
 wgpu = { version = "24.0", default-features = false, features = ["dx12"] }
+winsafe = { version = "0.0.19", features = ["user"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEventSource", "CGEventTypes"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13.2"
 
 [target.'cfg(not(windows))'.dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wayland", "x11"] }
