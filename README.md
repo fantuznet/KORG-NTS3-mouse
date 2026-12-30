@@ -22,7 +22,8 @@ lift and both axis directions. Test the strip in preview before enabling clicks.
    If another program has the port open exclusively, close its input first.
 3. Match **Channel** to the NTS-3 global `CHn` setting. Start with **Total FX**.
    Slide diagonally across the XY pad and lift. If **XY PREVIEW** appears,
-   pause for a quarter second to unlock **Enable mouse**.
+   go from one corner to the opposite corner in a single stroke and pause
+   for a quarter second. Check that the dot stays where you left it.
    If nothing moves, expand **MIDI monitor**
    and compare the channel and CC numbers with the table below. Try the
    corresponding FX slot. Only one group controls the pointer at a time.
@@ -50,20 +51,41 @@ The coloured dot represents motion in a virtual display, independent of the
 actual cursor. A white ring shows the finger position. Counts and the monitor
 are local to the current session.
 
+### If the dot springs to one side after lift
+
+Stop mouse control. A physical kit sent a centre touch around X 92 instead
+of 64, then drifted back to X 127 after every lift. Both axes had about
+half their normal travel and the MIDI monitor showed no touch or release.
+That return can undo a relative swipe or pull an absolute pointer to the edge.
+
+1. Check for a blinking **Hold** on the instrument. If present, release it
+   with a long press of **PERFORM**.
+2. If tracking stays wrong, save any edits and mute audio. Use the rear
+   power button to turn the instrument off and back on normally, leaving
+   the pad and strip untouched. This restored touch and lift on the tested
+   unit. No factory reset or firmware change was needed.
+3. **Refresh** and **Connect** again, set **FX DEPTH** to **Off** and try
+   a centre touch followed by two separate swipes. In **Total FX**, look
+   for CC102 values 127 on touch and 0 on lift. The white ring shows the
+   contact. It should disappear on lift and the dot should stay put.
+
+See the [KORG owner's manual](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf#page=16)
+for Hold (p. 16) and touch sensor calibration (p. 28) if the problem persists.
+
 ### If the kit sends positions without touch messages
 
 Some sessions send CC12 and CC13 but no CC102. **XY PREVIEW** shows the
-reported position directly. Swipe diagonally so both axes change, then pause
-for 250 ms. Verification needs three distinct coarse values spanning at least
-eight steps on each axis in one stroke. Clock, fine-value jitter and the depth
-strip cannot verify a gesture. Only pressing **Enable mouse** starts control.
+reported position directly. Swipe corner to opposite corner, then pause
+for 250 ms. Verification needs at least three distinct coarse values on each
+axis, with at least 96 steps between start and finish on both axes in one
+stroke. A short swipe or a return to the starting point cannot qualify.
+This travel check cannot prove a physical lift. Clock, fine-value jitter and
+the depth strip cannot verify a gesture. Only pressing **Enable mouse**
+starts control.
 
 In this mode the app uses coarse coordinates and treats a pause as a lift.
 It needs a fresh pair of coordinates to start each stroke. If touch messages
-return, the normal touch and release checks take priority. If the dot snaps
-back when you lift, try **Off** for FX DEPTH and check the kit's HOLD state
-before enabling control. The [owner's manual](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=16)
-describes HOLD on page 16 and touch sensor calibration on page 28.
+return, the normal touch and release checks take priority.
 
 **Tap** uses the first coarse depth value after at least 200 ms of quiet.
 Moving through both zones in one continuous burst will not click twice.
