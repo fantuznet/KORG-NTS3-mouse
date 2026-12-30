@@ -5,6 +5,7 @@ use crate::input::{Capture, Inbox, Output};
 use crate::pad::{Action, Click, Config, GROUPS, Message, Mode, StripMode};
 use proptest::prelude::*;
 
+mod draw;
 mod landing;
 
 #[derive(Default)]

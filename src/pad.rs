@@ -3,6 +3,10 @@
 
 const PRE_TOUCH_MS: u64 = 40;
 const PAUSE_MS: u64 = 500;
+// Releasing early during a long pause is preferable to leaving a desktop
+// button held if the device disappears or the lift message is lost.
+const DRAW_IDLE_MS: u64 = 900;
+const MAX_DRAW_MS: u64 = 30_000;
 pub const DEPTH_GAP_MS: u64 = 200;
 pub const GROUPS: [&str; 5] = ["Total FX", "FX 1", "FX 2", "FX 3", "FX 4"];
 
@@ -26,6 +30,8 @@ pub struct Config {
     pub group: usize,
     pub mode: Mode,
     pub speed: f32,
+    pub smooth: bool,
+    pub draw: bool,
     pub flip_y: bool,
     pub flip_depth: bool,
     pub strip: StripMode,
@@ -38,6 +44,8 @@ impl Default for Config {
             group: 0,
             mode: Mode::Relative,
             speed: 1.0,
+            smooth: false,
+            draw: false,
             flip_y: false,
             flip_depth: false,
             strip: StripMode::Tap,
@@ -93,6 +101,8 @@ pub enum Action {
     // Fractions of a display, measured from its top left.
     Move(Mode, [f32; 2]),
     Click(Click),
+    LeftDown,
+    LeftUp,
 }
 
 #[derive(Default, Debug)]
@@ -126,6 +136,11 @@ impl Axis {
 pub struct Pad {
     axes: [Axis; 2],
     pub down: bool,
+    pub drawing: bool,
+    pub interrupted: bool,
+    touch_start: u64,
+    draw_motion: u64,
+    draw_reference: Option<[f32; 2]>,
     last_xy: Option<u64>,
     anchor: Option<[f32; 2]>,
     changed: bool,
@@ -136,6 +151,34 @@ pub struct Pad {
 }
 
 impl Pad {
+    pub fn draw_remaining(&self, now: u64) -> Option<u64> {
+        if !self.down || self.interrupted {
+            return None;
+        }
+        let idle = DRAW_IDLE_MS.saturating_sub(now.saturating_sub(self.draw_motion));
+        let limit = MAX_DRAW_MS.saturating_sub(now.saturating_sub(self.touch_start));
+        Some(idle.min(limit))
+    }
+
+    // After a timeout ignore coordinates until a real lift and a new touch.
+    // Clock, duplicate touch, strip messages and static fine data cannot
+    // extend the hold.
+    pub fn check_draw(&mut self, at: u64, out: &mut Vec<Action>) {
+        if self.draw_remaining(at) == Some(0) {
+            self.end_draw(out);
+            self.interrupted = true;
+            self.changed = false;
+            self.anchor = None;
+        }
+    }
+
+    fn end_draw(&mut self, out: &mut Vec<Action>) {
+        if self.drawing {
+            out.push(Action::LeftUp);
+            self.drawing = false;
+        }
+    }
+
     pub fn pending_xy(&self) -> bool {
         self.down && self.changed && self.axes.iter().all(|axis| axis.coarse.is_some())
     }
@@ -153,7 +196,7 @@ impl Pad {
             .replace(at)
             .is_none_or(|t| at.saturating_sub(t) >= DEPTH_GAP_MS);
         let button = zone(depth);
-        if cfg.strip == StripMode::Off {
+        if cfg.draw || cfg.strip == StripMode::Off {
             return None;
         }
         if cfg.strip == StripMode::CentreReset {
@@ -178,6 +221,8 @@ impl Pad {
         if cc == cfg.touch() {
             if value == 0 {
                 self.flush(cfg, out);
+                self.end_draw(out);
+                self.interrupted = false;
                 self.down = false;
                 self.anchor = None;
                 self.last_xy = None;
@@ -190,13 +235,20 @@ impl Pad {
                     axis.fresh(at);
                 }
                 self.down = true;
+                self.touch_start = at;
+                self.draw_motion = at;
+                self.draw_reference = None;
                 self.changed = true;
             }
             return;
         }
         match cc.checked_sub(cfg.base()) {
             Some(n @ (0 | 1 | 32 | 33)) => {
+                if self.interrupted {
+                    return;
+                }
                 if self.down
+                    && !cfg.draw
                     && self
                         .last_xy
                         .is_some_and(|t| at.saturating_sub(t) > PAUSE_MS)
@@ -206,7 +258,7 @@ impl Pad {
                 }
                 // A quick swipe can begin and end inside one redraw. Keep
                 // its first complete XY pair as the relative origin.
-                if cfg.mode == Mode::Relative && n < 2 && self.anchor.is_none() {
+                if (cfg.mode == Mode::Relative || cfg.draw) && n < 2 && self.anchor.is_none() {
                     self.flush(cfg, out);
                 }
                 self.last_xy = Some(at);
@@ -241,7 +293,7 @@ impl Pad {
     // Coalesce component messages before moving. Also flush before clicks and
     // on pad-up, so the final position precedes a click in the same frame.
     pub fn flush(&mut self, cfg: Config, out: &mut Vec<Action>) {
-        if !self.down || !self.changed {
+        if !self.down || self.interrupted || !self.changed {
             return;
         }
         let Some(pos) = self.position(cfg) else {
@@ -249,7 +301,39 @@ impl Pad {
         };
         self.changed = false;
         self.seen_stroke = true;
+        // A tail of filtered points or stationary fine-controller noise
+        // must never prolong a button hold after the actual movement stops.
+        if cfg.draw
+            && self
+                .draw_reference
+                .is_none_or(|p| (pos[0] - p[0]).hypot(pos[1] - p[1]) > 0.25 / 128.)
+        {
+            self.draw_reference = Some(pos);
+            self.draw_motion = self
+                .last_xy
+                .unwrap_or(self.touch_start)
+                .max(self.touch_start);
+        }
+        // Smooth only within a contact. A new touch sets the origin exactly,
+        // so the filtered tail of a stroke can never follow a finger lift.
+        let pos = if cfg.smooth
+            && let Some(prev) = self.anchor
+        {
+            smooth_point(prev, pos)
+        } else {
+            pos
+        };
         let last = self.anchor.replace(pos);
+        // Position before pressing in absolute mode. Relative strokes start
+        // at the existing cursor. A retouch never connects two strokes.
+        if cfg.draw && last.is_none() {
+            if cfg.mode == Mode::Absolute {
+                out.push(Action::Move(Mode::Absolute, pos));
+            }
+            self.drawing = true;
+            out.push(Action::LeftDown);
+            return;
+        }
         let movement = match cfg.mode {
             Mode::Absolute => pos,
             Mode::Relative => {
@@ -264,4 +348,16 @@ impl Pad {
             out.push(Action::Move(cfg.mode, movement));
         }
     }
+}
+
+// The observed pad emits updates about every 21 ms. Suppress stationary
+// chatter (< 1/4 of a coarse MIDI step) and follow large sweeps more closely.
+// Compare against the filtered endpoint so slow motion can accumulate.
+fn smooth_point(previous: [f32; 2], point: [f32; 2]) -> [f32; 2] {
+    let distance = (point[0] - previous[0]).hypot(point[1] - previous[1]);
+    if distance < 0.25 / 128. {
+        return previous;
+    }
+    let amount = (0.22 + distance * 16.).min(0.9);
+    std::array::from_fn(|i| previous[i] + amount * (point[i] - previous[i]))
 }

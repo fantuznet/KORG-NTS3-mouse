@@ -25,10 +25,11 @@ impl Pixels {
     }
 }
 
-pub struct Desktop {
-    mouse: Enigo,
+pub struct Desktop<M: Mouse = Enigo> {
+    mouse: M,
     screen: [i32; 2],
     pixels: Pixels,
+    held: Option<Button>,
 }
 
 impl Desktop {
@@ -41,6 +42,8 @@ impl Desktop {
         );
         let mouse = Enigo::new(&Settings {
             linux_delay: 0,
+            // Keep relative drags on the current monitor. Enigo's alternative
+            // converts movement to absolute coordinates on the primary display.
             windows_subject_to_mouse_speed_and_acceleration_level: true,
             ..Settings::default()
         })
@@ -51,23 +54,37 @@ impl Desktop {
             mouse,
             screen: [w, h],
             pixels: Pixels::default(),
+            held: None,
         })
     }
 }
 
-impl crate::input::Output for Desktop {
-    fn send(&mut self, event: Action) -> Result<()> {
+impl<M: Mouse> Desktop<M> {
+    fn release(&mut self) -> Result<()> {
+        if let Some(button) = self.held {
+            self.mouse.button(button, Direction::Release)?;
+            self.held = None;
+        }
+        Ok(())
+    }
+
+    fn emit(&mut self, event: Action) -> Result<()> {
         match event {
+            Action::LeftUp => self.release()?,
+            Action::LeftDown | Action::Click(_) if self.held.is_some() => {}
+            Action::LeftDown => {
+                // A backend can post a press before reporting an error.
+                self.held = Some(Button::Left);
+                self.mouse.button(Button::Left, Direction::Press)?;
+            }
             Action::Click(side) => {
                 let button = match side {
                     Click::Left => Button::Left,
                     Click::Right => Button::Right,
                 };
-                if let Err(e) = self.mouse.button(button, Direction::Click) {
-                    // A backend might have posted only the down event.
-                    let _ = self.mouse.button(button, Direction::Release);
-                    return Err(e.into());
-                }
+                self.held = Some(button);
+                self.mouse.button(button, Direction::Click)?;
+                self.held = None;
             }
             Action::Move(mode, pos) => {
                 let [x, y] = self.pixels.map(mode, pos, self.screen);
@@ -87,9 +104,146 @@ impl crate::input::Output for Desktop {
     }
 }
 
+impl<M: Mouse> crate::input::Output for Desktop<M> {
+    fn send(&mut self, event: Action) -> Result<()> {
+        let result = self.emit(event);
+        if result.is_err() {
+            let _ = self.release();
+        }
+        result
+    }
+}
+
+impl<M: Mouse> Drop for Desktop<M> {
+    fn drop(&mut self) {
+        // Stop and disconnect drop Desktop. Enigo only releases keyboard keys.
+        if self.release().is_err() {
+            let _ = self.release();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Output;
+    use enigo::{Axis, InputError, InputResult};
+
+    struct Fake<'a> {
+        log: &'a mut Vec<(Button, Direction)>,
+        failures: &'a [Direction],
+    }
+
+    impl Mouse for Fake<'_> {
+        fn button(&mut self, button: Button, direction: Direction) -> InputResult<()> {
+            self.log.push((button, direction));
+            if self.failures.first() == Some(&direction) {
+                self.failures = &self.failures[1..];
+                return Err(InputError::Simulate("button failed"));
+            }
+            Ok(())
+        }
+
+        fn move_mouse(&mut self, _: i32, _: i32, _: Coordinate) -> InputResult<()> {
+            Err(InputError::Simulate("move failed"))
+        }
+
+        fn scroll(&mut self, _: i32, _: Axis) -> InputResult<()> {
+            unreachable!()
+        }
+
+        fn main_display(&self) -> InputResult<(i32, i32)> {
+            unreachable!()
+        }
+
+        fn location(&self) -> InputResult<(i32, i32)> {
+            unreachable!()
+        }
+    }
+
+    fn fake<'a>(
+        log: &'a mut Vec<(Button, Direction)>,
+        failures: &'a [Direction],
+    ) -> Desktop<Fake<'a>> {
+        Desktop {
+            mouse: Fake { log, failures },
+            screen: [1920, 1080],
+            pixels: Pixels::default(),
+            held: None,
+        }
+    }
+
+    const DOWN: (Button, Direction) = (Button::Left, Direction::Press);
+    const UP: (Button, Direction) = (Button::Left, Direction::Release);
+
+    #[test]
+    fn only_the_adapter_owned_drag_is_released() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[]);
+        desktop.send(Action::LeftUp).unwrap();
+        desktop.send(Action::LeftDown).unwrap();
+        desktop.send(Action::LeftDown).unwrap();
+        desktop.send(Action::Click(Click::Right)).unwrap();
+        desktop.send(Action::LeftUp).unwrap();
+        desktop.send(Action::LeftUp).unwrap();
+        desktop.send(Action::Click(Click::Left)).unwrap();
+        drop(desktop);
+        assert_eq!(log, [DOWN, UP, (Button::Left, Direction::Click)]);
+    }
+
+    #[test]
+    fn stop_during_a_drag_releases_even_after_a_transient_error() {
+        for failures in [&[][..], &[Direction::Release][..]] {
+            let mut log = vec![];
+            let mut desktop = fake(&mut log, failures);
+            desktop.send(Action::LeftDown).unwrap();
+            drop(desktop);
+            assert_eq!(log, [DOWN, UP, UP][..2 + failures.len()]);
+        }
+    }
+
+    #[test]
+    fn failed_press_releases_immediately() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[Direction::Press]);
+        assert!(desktop.send(Action::LeftDown).is_err());
+        assert_eq!(*desktop.mouse.log, [DOWN, UP]);
+    }
+
+    #[test]
+    fn failed_move_releases_immediately() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[]);
+        desktop.send(Action::LeftDown).unwrap();
+        let movement = Action::Move(Mode::Relative, [0.1, 0.]);
+        assert!(desktop.send(movement).is_err());
+        assert_eq!(*desktop.mouse.log, [DOWN, UP]);
+    }
+
+    #[test]
+    fn failed_release_keeps_ownership_for_drop() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[Direction::Release; 2]);
+        desktop.send(Action::LeftDown).unwrap();
+        assert!(desktop.send(Action::LeftUp).is_err());
+        drop(desktop);
+        assert_eq!(log, [DOWN, UP, UP, UP]);
+    }
+
+    #[test]
+    fn failed_click_releases_the_correct_button() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[Direction::Click]);
+        assert!(desktop.send(Action::Click(Click::Right)).is_err());
+        drop(desktop);
+        assert_eq!(
+            log,
+            [
+                (Button::Right, Direction::Click),
+                (Button::Right, Direction::Release)
+            ]
+        );
+    }
 
     #[test]
     fn maps_edges_without_overshoot() {
