@@ -211,6 +211,32 @@ fn control_keeps_its_priority_until_lift_even_if_shift_changes() {
 }
 
 #[test]
+fn control_release_and_retouch_in_one_poll_draws_the_new_stroke() {
+    let mut r = drawing(Relative);
+    r.session.pen_lift = Lift::Control;
+    frame(&mut r, 10, &[(102, 127), (12, 0), (13, 0)]);
+    assert!(r.session.pad.parked());
+    r.session.pen_lift = Lift::None;
+    frame(
+        &mut r,
+        20,
+        &[(12, 127), (102, 0), (102, 127), (12, 60), (13, 60)],
+    );
+    assert_eq!(r.sink.0, [Move(Relative, [1., 0.]), LeftDown]);
+    assert!(r.session.pad.drawing && !r.session.pad.parked());
+}
+
+#[test]
+fn releasing_control_above_the_pad_does_not_cancel_the_first_stroke() {
+    let mut r = drawing(Absolute);
+    r.session.pen_lift = Lift::Control;
+    r.poll(10).unwrap();
+    r.session.pen_lift = Lift::None;
+    frame(&mut r, 20, &[(102, 127), (12, 0), (13, 127)]);
+    assert_eq!(r.sink.0, [Move(Absolute, [0., 0.]), LeftDown]);
+}
+
+#[test]
 fn holding_control_across_touches_only_moves_the_pointer() {
     let mut r = drawing(Absolute);
     r.session.pen_lift = Lift::from_keys(false, true);

@@ -170,6 +170,12 @@ impl Pad {
             self.lift = lift;
             self.parked |= self.down && lift == Lift::Control;
             self.end_draw(out);
+        } else if self.parked() {
+            // Ctrl parks only the contact already in progress. A lift and
+            // retouch can be waiting together in this batch. The new touch
+            // must see the current key state, even if Ctrl was released
+            // between polls. Only Shift needs a deferred re-press.
+            self.lift = Lift::None;
         }
     }
 
