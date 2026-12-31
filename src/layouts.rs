@@ -2,6 +2,7 @@
 use crate::{
     App, Tool,
     fx_keys::Detector,
+    gestures::{Decision, Gestures},
     pad::{Config, Message, Mode},
     session::ensure_fresh,
 };
@@ -22,13 +23,17 @@ pub struct Physical {
     pub probe: crate::fx_probe::Probe,
     pub clocks_at_start: u64,
     pub slot: Option<usize>,
+    pub gestures: Option<Gestures>,
 }
 
 impl App {
     pub fn keys_clear(&self) -> bool {
-        self.physical
-            .as_ref()
-            .is_none_or(|p| p.slot.is_some() && p.keys.clear(Instant::now()))
+        self.physical.as_ref().is_none_or(|p| {
+            p.slot.is_some()
+                && p.gestures
+                    .as_ref()
+                    .map_or_else(|| p.keys.clear(Instant::now()), Gestures::clear)
+        })
     }
 
     pub fn neutral(&self) -> bool {
@@ -46,6 +51,7 @@ impl App {
             probe: crate::fx_probe::Probe::new(cfg.channel),
             clocks_at_start: self.connected.as_ref().map_or(0, |c| c.inbox.clock_ticks()),
             slot: None,
+            gestures: None,
         });
         self.tool = Tool::Mouse;
         self.session.cfg.group = 0;
@@ -59,11 +65,59 @@ impl App {
         }
     }
 
-    fn switch_slot(&mut self, index: usize) {
+    pub fn begin_gestures(&mut self, now: Instant) {
+        self.begin_physical(now);
+        if let Some(p) = &mut self.physical {
+            p.gestures = Some(Gestures::default());
+        }
+    }
+
+    pub fn enable_gestures(&mut self, now: Instant) {
+        if let Some(p) = &mut self.physical
+            && let Some(g) = &mut p.gestures
+            && g.enable()
+        {
+            p.started = now;
+            self.select_slot(None);
+        }
+    }
+
+    pub fn park_gestures(&mut self, now: Instant) {
+        if let Some(p) = &mut self.physical
+            && let Some(g) = &mut p.gestures
+        {
+            p.started = now;
+            g.park();
+            self.select_slot(None);
+        }
+    }
+
+    pub fn handle_gestures(
+        &mut self,
+        now: Instant,
+        packets: &mut Vec<(Instant, Message)>,
+    ) -> Result<bool> {
+        let live = self.desktop.is_some() || self.router.sent().is_some();
+        let Some(p) = &mut self.physical else {
+            return Ok(false);
+        };
+        let Some(g) = &mut p.gestures else {
+            return Ok(false);
+        };
+        packets.retain(|(at, _)| *at > p.started);
+        match g.route(now, self.session.cfg.channel, live, packets)? {
+            Decision::Pass => return Ok(p.slot.is_none()),
+            Decision::Consume => {}
+            Decision::Park => self.select_slot(None),
+            Decision::Select(idx) => self.select_slot(Some(idx)),
+        }
+        Ok(true)
+    }
+
+    fn select_slot(&mut self, slot: Option<usize>) {
         self.stop();
         let Some(p) = &mut self.physical else { return };
-        // A second tap on a momentary key parks the controls in Total.
-        p.slot = (p.slot != Some(index)).then_some(index);
+        p.slot = slot;
         self.tool = match p.slot {
             Some(2) => Tool::Draw,
             Some(3) => Tool::Midi,
@@ -118,7 +172,9 @@ impl App {
             return Ok(true);
         }
         if let Some(index) = change {
-            self.switch_slot(index);
+            // A second press of a standalone key returns to neutral.
+            let slot = (p.slot != Some(index)).then_some(index);
+            self.select_slot(slot);
             return Ok(true);
         }
         Ok(p.slot.is_none() || !p.keys.clear(now))

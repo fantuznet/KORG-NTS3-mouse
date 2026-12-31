@@ -5,6 +5,7 @@ mod coordinates;
 mod desktop;
 mod fx_keys;
 mod fx_probe;
+mod gestures;
 mod hardware;
 mod input;
 mod layouts;
@@ -143,8 +144,13 @@ impl App {
         self.tool != Tool::Midi
             && self.keys_clear()
             && self.connected.is_some()
-            && (self.session.preview_ready() || self.session.xy_ready())
+            && (self.session.preview_ready() || self.allow_xy())
             && self.desktop.is_none()
+    }
+
+    // A safe switching corner requires explicit touch boundaries.
+    fn allow_xy(&self) -> bool {
+        self.session.xy_ready() && !self.physical.as_ref().is_some_and(|p| p.gestures.is_some())
     }
 
     fn toggle(&mut self) {
@@ -158,7 +164,7 @@ impl App {
         });
         match output {
             Ok((desktop, keys)) => {
-                if self.session.xy_ready() {
+                if self.allow_xy() {
                     self.session.arm_xy(Instant::now());
                 } else {
                     self.session.reset();
@@ -190,11 +196,25 @@ impl App {
             self.router.check()?;
         }
         let now = Instant::now();
-        let packets = link.inbox.drain(now)?;
+        let mut packets = link.inbox.drain(now)?;
         if self.physical.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
-            if self.handle_keys(now, &packets)? {
-                return Ok(());
+            if self.physical.as_ref().is_some_and(|p| p.gestures.is_some()) {
+                if self.handle_gestures(now, &mut packets)? {
+                    return Ok(());
+                }
+                if let Some(delay) = self
+                    .physical
+                    .as_ref()
+                    .and_then(|p| p.gestures.as_ref())
+                    .and_then(|g| g.deadline(now))
+                {
+                    ctx.request_repaint_after(delay);
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                if self.handle_keys(now, &packets)? {
+                    return Ok(());
+                }
             }
         }
         let Some(link) = self.connected.as_ref() else {
@@ -249,7 +269,7 @@ impl eframe::App for App {
                     _ => None,
                 })
             }) {
-                match view::check_window(&image, self.session.cfg.draw) {
+                match view::check_window(&image, self.session.cfg.draw, self.neutral()) {
                     Ok(()) => done.set(
                         self.desktop.is_none()
                             && self.connected.is_none()
@@ -286,7 +306,8 @@ fn main() -> Result<()> {
         return hardware::run(seconds);
     }
     let draw_preview = args.iter().any(|arg| arg == "--smoke-draw");
-    let smoke = (draw_preview || args.iter().any(|a| a == "--smoke-window"))
+    let gesture_preview = args.iter().any(|a| a == "--smoke-gestures");
+    let smoke = (draw_preview || gesture_preview || args.iter().any(|a| a == "--smoke-window"))
         .then(|| Rc::new(Cell::new(false)));
     let flag = smoke.clone();
     let options = eframe::NativeOptions {
@@ -320,7 +341,9 @@ fn main() -> Result<()> {
             }
             view::style(&creation.egui_ctx);
             let mut app = App::new(flag);
-            if draw_preview {
+            if gesture_preview {
+                app.begin_gestures(Instant::now());
+            } else if draw_preview {
                 app.select_tool(Tool::Draw);
                 app.session.cfg.mode = pad::Mode::Absolute;
                 app.area.set_size([25; 2]);

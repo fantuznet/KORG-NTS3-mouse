@@ -3,7 +3,7 @@
 The Desktop adapter workflow tests all three platforms. The Mac job builds
 both slices, signs locally with an ad-hoc signature, unpacks the exact ZIP
 and makes a temporary disk image. It copies the app off that image, ejects
-the volume and opens isolated Mouse and Draw previews from each download.
+the volume and opens isolated Mouse, Draw and Pad + FX previews from each download.
 Pull requests need no Apple account. Never distribute the trial image.
 
 ## Developer ID release

@@ -36,17 +36,76 @@ Mouse and Draw listen without sending MIDI. Only **Start forwarding** in
 MIDI mode opens an output. Touching the instrument can still change audio.
 Avoid routing recorded or automated MIDI into a live mouse or drawing session.
 
-## Check the physical FX buttons
+## Switch layouts with Pad + FX
+
+**Optional, off by default.** Manual Mouse, Draw and MIDI work without a
+gesture check. The NTS-3 sends effect states when you combine a pad touch
+with a button. These gestures change the sound. Mute audio for setup.
+The app never changes effects on the kit to enable shortcuts.
+
+| While touching the square pad | Layout | Signal |
+| --- | --- | --- |
+| Tap FX1 | Relative mouse | CC105 |
+| Tap FX2 | Absolute mouse | CC109 |
+| Tap FX3 | Draw, absolute positioning | CC113 |
+| Tap FX4 | MIDI monitor, optional forwarding | CC117 |
+| Tap PERFORM | Total · Neutral, stops output | CC103 |
+
+### Check the shortcuts you want
+
+1. Connect the kit, confirm the channel, stop live output and choose
+   **Pad + FX**. The check uses Total FX. Start in Perform mode with
+   HOLD clear. A module must be on for its freeze gesture to work.
+   An unlit FX key may be off. With the pad clear, tap the key to
+   check for **OFF**. Pressing the knob without turning toggles the
+   selected module. Leave it alone if you want to keep your sound.
+2. Touch the square, **keep touching** and briefly tap one steadily lit
+   FX key within ten seconds. Lift. Its light should blink. With the pad
+   clear, long-press the blinking key and release it to unfreeze.
+   Wait for the wizard to report a complete pass.
+3. Repeat from a fresh touch. Each shortcut needs two complete passes.
+   Only verify keys you intend to use. After at least one FX shortcut
+   is verified, choose **Use verified gestures** to start in Neutral.
+   A new gesture selects a layout. Verification never starts output.
+4. For PERFORM, use the same sequence. Long-press PERFORM and release
+   to clear HOLD. The kit may delay its lift signal. If prompted, swipe
+   once and lift to reset. This swipe is ignored. HOLD always stops
+   output in gesture mode, even if you skip its optional check.
+
+The wizard shows module changes, freeze and release separately. It learns
+no new shortcuts after you enable it. **Exit FX layouts**, Esc in the app,
+disconnect or a program change clears the checks. Recheck to add a key.
+
+### Switch without drawing or clicking
+
+From preview, use a verified gesture anywhere on the pad. **While live,
+choose Switch layout before touching, or start in the physical top-left
+corner** (the first eighth of the width and height). Keep your finger
+there and tap the key. The corner pauses output before sending the initial
+position or touch. Flip Y does not move it. Crossing it during a stroke
+continues the stroke. Starting elsewhere can already draw or forward MIDI
+before the button message arrives.
+
+Every switch stops the old output and opens the new layout in preview.
+Lift and clear the freeze before starting again. Mouse and Draw require a
+fresh preview stroke with a real touch and lift. MIDI requires a separate
+**Start forwarding**. An unverified or conflicting switch parks output in
+Neutral. Clear all blinking effects on the kit before trying again.
+
+Physical MIDI observations and replay data are documented in the
+[fixture guide](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures).
+
+## Check standalone FX buttons
 
 **The tested NTS-3 did not send separate FX button messages.** On Windows,
 two pad touches marked the start and end of a test with two passes over
 FX1–4 and one press of PERFORM. Both USB inputs were monitored. Only MIDI
-clock arrived between the first lift and the next touch. In this case use
-the ordinary Mouse, Draw and MIDI controls. Changing the CC group only
+clock arrived between the first lift and the next touch. Use **Pad + FX**
+or the ordinary Mouse, Draw and MIDI controls. Changing the CC group only
 changes which pad messages the app listens for.
 
 To check a different setup, connect an NTS-3 input, confirm the channel,
-stop any live output and choose **Check FX buttons**. Mute the audio and
+stop any live output and choose **Standalone FX**. Mute the audio and
 keep the pad, FX DEPTH and knob clear. Wait one second, then tap and release
 the requested key once per prompt. Follow FX1 through FX4 twice. Allow a
 quarter second between taps and half a second after the last tap. If a
@@ -57,13 +116,8 @@ If the check stops, leave the panel open to see what the kit actually
 sends. The panel distinguishes clock alone, another channel, pad activity
 and FX state changes. It cannot move the mouse or forward MIDI.
 
-**Optional freeze check.** In Perform mode with audio muted, hold the
-pad and tap one FX key twice, then lift. Check that the effect returned
-to its original state. This gesture changes the sound. The four counters
-show module freeze reports (CC105, 109, 113, 117) during Total FX touch
-(CC102), counting the first state and subsequent changes. The test kit
-reported CC105 while the pad was held. This identifies FX1 freeze only.
-No individual press can be inferred from a saved or repeated effect state.
+**Try Pad + FX** opens the separate gesture check. Freeze reports in the
+standalone diagnostics never select a layout.
 See the [KORG manual, pages 16–17](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=16).
 
 Two matching passes leave the app in **Total · Neutral** with output off.
@@ -84,7 +138,7 @@ key before repeating one, including after the last FX4 in the check.
 **Exit FX layouts**, **Esc** with the app focused, or disconnecting
 forgets the mapping. There are no keyboard shortcuts for selecting layouts.
 
-The check accepts four distinct CC numbers from 3, 9, 35, 41, 70–79 and
+The standalone check accepts four distinct CC numbers from 3, 9, 35, 41, 70–79 and
 85–89 with value 127 on press and an optional matching 0 on release. This
 is a conservative filter tested with simulated button messages. It makes
 no assumption that a stock kit sends them. Pad, strip, effect on/off,
@@ -280,7 +334,8 @@ cargo run --locked --release
 
 For an isolated window test run `cargo run --locked --release -- --smoke-window`
 to check the pad and click zones. Use `--smoke-draw` for the Draw preview
-with the 25% area selected. Both tests leave MIDI and desktop control
+with the 25% area selected or `--smoke-gestures` for the Pad + FX guide.
+All three tests leave MIDI and desktop control
 closed. Add `--snapshot` to save the app window to a new `nts3-preview.png`
 in the current directory.
 
