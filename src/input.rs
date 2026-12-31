@@ -149,17 +149,28 @@ impl Inbox {
         Ok(packets)
     }
 
+    #[cfg(test)]
     pub fn pump(
         &self,
         session: &mut Session,
         now: Instant,
         output: Option<&mut dyn Output>,
     ) -> Result<()> {
+        self.deliver(session, now, self.drain(now)?, output)
+    }
+
+    pub fn deliver(
+        &self,
+        session: &mut Session,
+        now: Instant,
+        packets: Vec<Packet>,
+        output: Option<&mut dyn Output>,
+    ) -> Result<()> {
         ensure!(
             output.is_none() || now.saturating_duration_since(session.last_used) < IDLE,
             "Mouse stopped after five minutes of inactivity."
         );
-        let actions = session.batch(now, self.drain(now)?)?;
+        let actions = session.batch(now, packets)?;
         self.health.check(now)?;
         if let Some(sink) = output {
             for action in actions {
