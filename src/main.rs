@@ -10,6 +10,7 @@ mod mapping;
 mod midi;
 mod output;
 mod pad;
+mod pen;
 mod router;
 mod session;
 mod view;
@@ -44,6 +45,7 @@ struct App {
     checked: Instant,
     session: Session,
     desktop: Option<Desktop>,
+    pen_keys: Option<pen::Keys>,
     error: Option<String>,
     demo_drag: bool,
     smoke: Option<Rc<Cell<bool>>>,
@@ -61,6 +63,7 @@ impl App {
             checked: Instant::now(),
             session: Session::new(Default::default(), Instant::now()),
             desktop: None,
+            pen_keys: None,
             error: None,
             demo_drag: false,
             smoke,
@@ -86,6 +89,7 @@ impl App {
 
     fn stop(&mut self) {
         self.desktop = None;
+        self.pen_keys = None;
         self.router.stop();
         self.session.reset();
         self.demo_drag = false;
@@ -144,14 +148,19 @@ impl App {
             self.stop();
             return;
         }
-        match Desktop::open() {
-            Ok(desktop) => {
+        let output = Desktop::open().and_then(|desktop| {
+            let keys = self.session.cfg.draw.then(pen::Keys::open).transpose()?;
+            Ok((desktop, keys))
+        });
+        match output {
+            Ok((desktop, keys)) => {
                 if self.session.xy_ready() {
                     self.session.arm_xy(Instant::now());
                 } else {
                     self.session.reset();
                 }
                 self.desktop = Some(desktop);
+                self.pen_keys = keys;
                 self.error = None;
             }
             Err(e) => self.error = Some(format!("{e:#}")),
@@ -159,6 +168,10 @@ impl App {
     }
 
     fn pump(&mut self, ctx: &egui::Context) -> Result<()> {
+        if self.session.cfg.draw && self.desktop.is_none() {
+            self.session.pen_lift =
+                ctx.input(|i| pen::Lift::from_keys(i.modifiers.shift, i.modifiers.ctrl));
+        }
         let Some(link) = &self.connected else {
             return Ok(());
         };
@@ -186,9 +199,12 @@ impl App {
         let Some(link) = self.connected.as_ref() else {
             return Ok(());
         };
+        if let Some(keys) = &self.pen_keys {
+            self.session.pen_lift = keys.read()?;
+        }
         link.inbox.deliver(
             &mut self.session,
-            now,
+            Instant::now(),
             packets,
             self.desktop.as_mut().map(|d| d as &mut dyn input::Output),
         )
@@ -208,6 +224,11 @@ impl eframe::App for App {
             self.error = Some(format!("{error:#}"));
         }
         self.draw(ctx);
+        if self.pen_keys.is_some() && (self.session.pad.down || self.session.pad.move_only()) {
+            // A stationary finger can produce no MIDI. Shift must still
+            // release a held button while the canvas owns keyboard focus.
+            ctx.request_repaint_after(Duration::from_millis(12));
+        }
         if let Some(delay) = self.session.flush_delay(Instant::now()) {
             ctx.request_repaint_after(delay);
         }
@@ -220,8 +241,12 @@ impl eframe::App for App {
                     _ => None,
                 })
             }) {
-                match view::check_window(&image) {
-                    Ok(()) => done.set(self.desktop.is_none() && self.connected.is_none()),
+                match view::check_window(&image, self.session.cfg.draw) {
+                    Ok(()) => done.set(
+                        self.desktop.is_none()
+                            && self.connected.is_none()
+                            && self.pen_keys.is_none(),
+                    ),
                     Err(err) => eprintln!("Window check failed. {err:#}"),
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -252,8 +277,8 @@ fn main() -> Result<()> {
             .unwrap_or(45);
         return hardware::run(seconds);
     }
-    let smoke = std::env::args()
-        .any(|a| a == "--smoke-window")
+    let draw_preview = args.iter().any(|arg| arg == "--smoke-draw");
+    let smoke = (draw_preview || args.iter().any(|a| a == "--smoke-window"))
         .then(|| Rc::new(Cell::new(false)));
     let flag = smoke.clone();
     let options = eframe::NativeOptions {
@@ -286,7 +311,12 @@ fn main() -> Result<()> {
                 );
             }
             view::style(&creation.egui_ctx);
-            Ok(Box::new(App::new(flag)))
+            let mut app = App::new(flag);
+            if draw_preview {
+                app.select_tool(Tool::Draw);
+                app.session.cfg.mode = pad::Mode::Absolute;
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow!("Could not open NTS-3 Mouse. {e}"))?;

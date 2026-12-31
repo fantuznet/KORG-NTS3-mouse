@@ -1,5 +1,6 @@
 use crate::coordinates::Coordinates;
 use crate::pad::{Action, Click, Config, Message, Mode, Pad};
+use crate::pen::Lift;
 use anyhow::{Result, bail, ensure};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ pub fn ensure_fresh(now: Instant, at: Instant) -> Result<()> {
 pub struct Session {
     pub xy: Coordinates,
     pub pad: Pad,
+    pub pen_lift: Lift,
     pub cfg: Config,
     pub pointer: [f32; 2],
     pub clicks: [u32; 2],
@@ -31,6 +33,7 @@ pub struct Session {
     pub last_used: Instant,
     since: Instant,
     pending_since: Option<Instant>,
+    shift_released: Option<Instant>,
 }
 
 impl Session {
@@ -38,6 +41,7 @@ impl Session {
         Self {
             xy: Coordinates::default(),
             pad: Pad::default(),
+            pen_lift: Lift::None,
             cfg,
             pointer: [0.5, 0.5],
             clicks: [0; 2],
@@ -48,6 +52,7 @@ impl Session {
             last_used: since,
             since,
             pending_since: None,
+            shift_released: None,
         }
     }
 
@@ -117,6 +122,10 @@ impl Session {
         self.pending_since
             .map(|first| PAIR_WINDOW.saturating_sub(now.saturating_duration_since(first)))
             .into_iter()
+            .chain(
+                self.shift_released
+                    .map(|first| PAIR_WINDOW.saturating_sub(now.saturating_duration_since(first))),
+            )
             .chain(self.xy.delay(now))
             .chain(watchdog)
             .min()
@@ -161,6 +170,9 @@ impl Session {
         events: impl IntoIterator<Item = (Instant, Message)>,
     ) -> Result<Vec<Action>> {
         let mut out = Vec::new();
+        if self.cfg.draw {
+            self.pad.lift_pen(self.pen_lift, &mut out);
+        }
         for (at, msg) in events {
             if at <= self.since {
                 continue;
@@ -181,6 +193,24 @@ impl Session {
             }
         }
         self.flush_due(now, &mut out)?;
+        if self.cfg.draw && self.pen_lift == Lift::None && self.pad.move_only() {
+            // A continuously moving pad can supply a new pending pair every
+            // frame. Give the final fine CCs one window, never an endless wait.
+            if self.pending_since.is_some() && !self.pad.parked() {
+                let first = *self.shift_released.get_or_insert(now);
+                if now.saturating_duration_since(first) >= PAIR_WINDOW {
+                    self.pad.flush(self.cfg, &mut out);
+                    self.pending_since = None;
+                }
+            }
+            if self.pending_since.is_none() || self.pad.parked() {
+                let elapsed = now.saturating_duration_since(self.since).as_millis() as u64;
+                self.pad.release_keys(elapsed, &mut out);
+                self.shift_released = None;
+            }
+        } else {
+            self.shift_released = None;
+        }
         for action in &out {
             self.last_used = now;
             match *action {
