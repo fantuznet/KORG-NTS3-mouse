@@ -71,6 +71,20 @@ impl Desktop {
 }
 
 impl<M: Mouse> Desktop<M> {
+    fn check_display(&self, event: Action) -> Result<()> {
+        if matches!(
+            event,
+            Action::Move(Mode::Absolute, _) | Action::LeftDown | Action::Click(_)
+        ) {
+            let (width, height) = self.mouse.main_display()?;
+            ensure!(
+                [width, height] == self.screen,
+                "Main display size changed. Reconnect and verify the pointer area."
+            );
+        }
+        Ok(())
+    }
+
     fn release(&mut self) -> Result<()> {
         if let Some(button) = self.held {
             self.mouse.button(button, Direction::Release)?;
@@ -117,7 +131,18 @@ impl<M: Mouse> Desktop<M> {
 
 impl<M: Mouse> crate::input::Output for Desktop<M> {
     fn send(&mut self, event: Action) -> Result<()> {
-        let result = self.emit(event);
+        self.send_checked(event, &|| Ok(()))
+    }
+
+    fn send_checked(&mut self, event: Action, check: &dyn Fn() -> Result<()>) -> Result<()> {
+        // Always allow cleanup, even after a display or input failure.
+        let result = if event == Action::LeftUp {
+            self.release()
+        } else {
+            self.check_display(event)
+                .and_then(|_| check())
+                .and_then(|_| self.emit(event))
+        };
         if result.is_err() {
             let _ = self.release();
         }
@@ -143,6 +168,7 @@ mod tests {
     struct Fake<'a> {
         log: &'a mut Vec<(Button, Direction)>,
         failures: &'a [Direction],
+        size: (i32, i32),
     }
 
     impl Mouse for Fake<'_> {
@@ -164,7 +190,7 @@ mod tests {
         }
 
         fn main_display(&self) -> InputResult<(i32, i32)> {
-            unreachable!()
+            Ok(self.size)
         }
 
         fn location(&self) -> InputResult<(i32, i32)> {
@@ -177,7 +203,11 @@ mod tests {
         failures: &'a [Direction],
     ) -> Desktop<Fake<'a>> {
         Desktop {
-            mouse: Fake { log, failures },
+            mouse: Fake {
+                log,
+                failures,
+                size: (1920, 1080),
+            },
             screen: [1920, 1080],
             pixels: Pixels::default(),
             held: None,
@@ -186,6 +216,50 @@ mod tests {
 
     const DOWN: (Button, Direction) = (Button::Left, Direction::Press);
     const UP: (Button, Direction) = (Button::Left, Direction::Release);
+
+    #[test]
+    fn resizing_the_display_blocks_old_coordinates_and_new_presses() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[]);
+        desktop.pixels.area.set_size([25; 2]);
+        desktop.mouse.size = (1280, 720);
+        for action in [
+            Action::Move(Mode::Absolute, [0.5, 0.5]),
+            Action::LeftDown,
+            Action::Click(Click::Right),
+        ] {
+            let e = desktop.send(action).unwrap_err();
+            assert!(e.to_string().contains("display size changed"));
+        }
+        assert!(desktop.mouse.log.is_empty());
+    }
+
+    #[test]
+    fn resizing_mid_stroke_releases_the_button_exactly_once() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[]);
+        desktop.send(Action::LeftDown).unwrap();
+        desktop.mouse.size = (1080, 1920);
+        let e = desktop
+            .send(Action::Move(Mode::Absolute, [0.2, 0.4]))
+            .unwrap_err();
+        assert!(e.to_string().contains("display size changed"));
+        assert_eq!(*desktop.mouse.log, [DOWN, UP]);
+        drop(desktop);
+        assert_eq!(log, [DOWN, UP]);
+    }
+
+    #[test]
+    fn invalidated_input_prevents_a_press_and_never_blocks_release() {
+        let mut log = vec![];
+        let mut desktop = fake(&mut log, &[]);
+        let invalid = || anyhow::bail!("stale packet");
+        assert!(desktop.send_checked(Action::LeftDown, &invalid).is_err());
+        assert!(desktop.mouse.log.is_empty());
+        desktop.send(Action::LeftDown).unwrap();
+        desktop.send_checked(Action::LeftUp, &invalid).unwrap();
+        assert_eq!(*desktop.mouse.log, [DOWN, UP]);
+    }
 
     #[test]
     fn only_the_adapter_owned_drag_is_released() {

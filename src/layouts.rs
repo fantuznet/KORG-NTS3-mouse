@@ -19,6 +19,8 @@ pub struct Physical {
     original: (Tool, Config),
     started: Instant,
     pub keys: Detector,
+    pub probe: crate::fx_probe::Probe,
+    pub clocks_at_start: u64,
     pub slot: Option<usize>,
 }
 
@@ -41,6 +43,8 @@ impl App {
             original: (self.tool, cfg),
             started: now,
             keys: Detector::new(cfg.channel, now),
+            probe: crate::fx_probe::Probe::new(cfg.channel),
+            clocks_at_start: self.connected.as_ref().map_or(0, |c| c.inbox.clock_ticks()),
             slot: None,
         });
         self.tool = Tool::Mouse;
@@ -93,6 +97,9 @@ impl App {
                 continue;
             }
             ensure_fresh(now, at)?;
+            if p.slot.is_none() {
+                p.probe.observe(msg);
+            }
             ensure!(
                 msg != Message::Program(self.session.cfg.channel),
                 "Program changed. Reconnect to check the FX buttons again."
@@ -216,6 +223,24 @@ mod tests {
         assert!(app.neutral());
         assert_eq!(app.session.clicks, [0; 2]);
         assert!(app.physical.as_ref().unwrap().keys.failure().is_some());
+    }
+
+    #[test]
+    fn freeze_reports_remain_visible_after_timeout_but_cannot_unlock_or_click() {
+        let mut app = App::new(Some(Default::default()));
+        let start = Instant::now();
+        app.begin_physical(start);
+        let t = at(start, 10000);
+        assert!(app.handle_keys(t, &[]).unwrap());
+        for n in [102, 105, 109, 113, 117, 14] {
+            assert!(app.handle_keys(t, &[(t, cc(n, 127))]).unwrap());
+        }
+        let p = app.physical.as_ref().unwrap();
+        assert_eq!(p.probe.modules(), [1; 4]);
+        assert!(app.neutral() && !app.can_arm() && !p.keys.ready());
+        assert_eq!(app.session.clicks, [0, 0]);
+        app.begin_physical(at(t, 200));
+        assert!(!app.physical.as_ref().unwrap().probe.has_data());
     }
 
     #[test]

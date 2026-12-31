@@ -155,6 +155,12 @@ pub struct Pad {
 }
 
 impl Pad {
+    pub fn needs_pen_poll(&self) -> bool {
+        // A parked or timed-out stroke can resume only with new MIDI.
+        // The input callback wakes us on the next packet.
+        self.down && !self.interrupted && !self.parked()
+    }
+
     pub fn move_only(&self) -> bool {
         self.lift != Lift::None || self.parked
     }

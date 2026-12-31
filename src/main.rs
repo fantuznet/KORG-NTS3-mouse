@@ -4,6 +4,7 @@ mod area;
 mod coordinates;
 mod desktop;
 mod fx_keys;
+mod fx_probe;
 mod hardware;
 mod input;
 mod layouts;
@@ -196,12 +197,14 @@ impl App {
                 return Ok(());
             }
         }
-        if self.tool == Tool::Midi {
-            return self.router.receive(&mut self.session, now, packets);
-        }
         let Some(link) = self.connected.as_ref() else {
             return Ok(());
         };
+        if self.tool == Tool::Midi {
+            return self
+                .router
+                .receive(&mut self.session, now, packets, &link.inbox);
+        }
         if let Some(keys) = &self.pen_keys {
             self.session.pen_lift = keys.read()?;
         }
@@ -227,10 +230,12 @@ impl eframe::App for App {
             self.error = Some(format!("{error:#}"));
         }
         self.draw(ctx);
-        if self.pen_keys.is_some() && (self.session.pad.down || self.session.pad.move_only()) {
+        if self.pen_keys.is_some() && self.session.pad.needs_pen_poll() {
             // A stationary finger can produce no MIDI. Shift must still
             // release a held button while the canvas owns keyboard focus.
-            ctx.request_repaint_after(Duration::from_millis(12));
+            // egui budgets one frame from this interval. Avoid turning
+            // a short delay into a continuous immediate repaint request.
+            ctx.request_repaint_after(Duration::from_millis(30));
         }
         if let Some(delay) = self.session.flush_delay(Instant::now()) {
             ctx.request_repaint_after(delay);

@@ -1,7 +1,7 @@
 //! Boundary between the driver's callback and the UI. Both threads can stop
 //! the connection. A failed input must be dropped, never replayed on another port.
 use crate::pad::{Action, Message};
-use crate::session::{IDLE, Session};
+use crate::session::{IDLE, Session, ensure_fresh};
 use anyhow::{Result, bail, ensure};
 use std::sync::{
     Arc,
@@ -24,6 +24,7 @@ struct Health {
     timed_out: AtomicBool,
     closed: AtomicBool,
     overflow: AtomicBool,
+    wake_pending: AtomicBool,
 }
 
 impl Health {
@@ -69,6 +70,7 @@ pub fn channel(opened: Instant) -> (Capture, Inbox) {
         timed_out: false.into(),
         closed: false.into(),
         overflow: false.into(),
+        wake_pending: false.into(),
     });
     (
         Capture {
@@ -86,6 +88,12 @@ impl Drop for Capture {
 }
 
 impl Capture {
+    // The UI needs one wakeup per burst, even when the queue overflows.
+    // Keep receive() independent for the non-graphical hardware checker.
+    pub fn receive_and_wake(&self, at: Instant, bytes: &[u8]) -> bool {
+        self.receive(at, bytes) && !self.health.wake_pending.swap(true, Ordering::AcqRel)
+    }
+
     // No blocking, allocation or mouse access in the MIDI callback.
     // Realtime messages maintain liveness without filling the control queue.
     pub fn receive(&self, at: Instant, bytes: &[u8]) -> bool {
@@ -118,6 +126,13 @@ impl Capture {
 
 pub trait Output {
     fn send(&mut self, event: Action) -> Result<()>;
+
+    // Desktop output can need a blocking display query. Check the age and
+    // link state after any such query, just before committing the action.
+    fn send_checked(&mut self, event: Action, check: &dyn Fn() -> Result<()>) -> Result<()> {
+        check()?;
+        self.send(event)
+    }
 }
 
 impl Inbox {
@@ -134,6 +149,9 @@ impl Inbox {
     }
 
     pub fn drain(&self, now: Instant) -> Result<Vec<Packet>> {
+        // Clear before draining. A racing producer either queued its packet
+        // before this poll or requests another repaint, never neither.
+        self.health.wake_pending.swap(false, Ordering::AcqRel);
         self.health.check(now)?;
         let mut packets = Vec::new();
         for _ in 0..CAPACITY {
@@ -147,6 +165,11 @@ impl Inbox {
         }
         self.health.check(now)?;
         Ok(packets)
+    }
+
+    pub fn check_delivery(&self, now: Instant, received: Instant) -> Result<()> {
+        self.health.check(now)?;
+        ensure_fresh(now, received)
     }
 
     #[cfg(test)]
@@ -170,14 +193,28 @@ impl Inbox {
             output.is_none() || now.saturating_duration_since(session.last_used) < IDLE,
             "Mouse stopped after five minutes of inactivity."
         );
+        let received = session.delivery_start(now, &packets);
         let actions = session.batch(now, packets)?;
         self.health.check(now)?;
         if let Some(sink) = output {
-            for action in actions {
-                self.health.check(now)?;
-                sink.send(action)?;
-            }
+            self.dispatch(received, actions, sink, || Instant::now().max(now))?;
+        }
+        Ok(())
+    }
+
+    fn dispatch(
+        &self,
+        received: Instant,
+        actions: Vec<Action>,
+        sink: &mut dyn Output,
+        clock: impl Fn() -> Instant,
+    ) -> Result<()> {
+        for action in actions {
+            sink.send_checked(action, &|| self.check_delivery(clock(), received))?;
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -111,7 +111,7 @@ impl Connection {
                 &endpoint,
                 NAME,
                 move |_, bytes, ()| {
-                    if capture.receive(Instant::now(), bytes) {
+                    if capture.receive_and_wake(Instant::now(), bytes) {
                         ctx.request_repaint();
                     }
                 },

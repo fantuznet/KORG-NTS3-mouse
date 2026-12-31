@@ -163,6 +163,21 @@ impl Session {
         true
     }
 
+    // One batch may generate several ordered actions, including a press
+    // from a coordinate pair deferred by the previous poll. Keep its age.
+    pub fn delivery_start(&self, now: Instant, packets: &[(Instant, Message)]) -> Instant {
+        self.pending_since
+            .into_iter()
+            .chain(
+                packets
+                    .iter()
+                    .find(|(at, _)| *at > self.since)
+                    .map(|&(at, _)| at),
+            )
+            .min()
+            .unwrap_or(now)
+    }
+
     // Validate the entire batch before passing anything to the desktop.
     pub fn batch(
         &mut self,
