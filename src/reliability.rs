@@ -573,6 +573,90 @@ mod coordinate_input {
     }
 
     #[test]
+    fn resting_pair_after_pause_cannot_anchor_the_next_contact() {
+        for mode in [Mode::Relative, Mode::Absolute] {
+            let mut r = verified_preview();
+            r.session.cfg.mode = mode;
+            r.session.arm_xy(r.base + Duration::from_millis(380));
+            pair(&mut r, 400, 40, 60);
+            pair(&mut r, 700, 41, 59);
+            pair(&mut r, 710, 40, 60);
+            pair(&mut r, 720, 10, 100);
+            assert!(r.sink.0.is_empty());
+            pair(&mut r, 740, 25, 100);
+            let [Action::Move(actual, [x, y])] = r.sink.0.as_slice() else {
+                panic!("Expected only the new stroke, got {:?}", r.sink.0);
+            };
+            assert_eq!(*actual, mode);
+            let expected = match mode {
+                Mode::Relative => [15. / 127., 0.],
+                Mode::Absolute => [25. / 127., 27. / 127.],
+            };
+            assert!((*x - expected[0]).abs() < 0.0001);
+            assert!((*y - expected[1]).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn horizontal_stroke_after_pause_reacquires_unchanged_y_without_jumping() {
+        let mut r = verified_preview();
+        r.session.arm_xy(r.base + Duration::from_millis(380));
+        pair(&mut r, 400, 40, 60);
+        pair(&mut r, 700, 10, 60);
+        assert!(r.sink.0.is_empty());
+        pair(&mut r, 720, 25, 60);
+        pair(&mut r, 740, 40, 60);
+        assert_eq!(r.sink.0.len(), 2);
+        for action in r.sink.0 {
+            let Action::Move(Mode::Relative, [dx, dy]) = action else {
+                panic!("Unexpected output {action:?}");
+            };
+            assert!((dx - 15. / 127.).abs() < 0.0001);
+            assert_eq!(dy, 0.);
+        }
+    }
+
+    #[test]
+    fn absolute_stroke_accepts_stationary_x_first_but_never_a_stale_x() {
+        let mut r = verified_preview();
+        r.session.cfg.mode = Mode::Absolute;
+        r.session.arm_xy(r.base + Duration::from_millis(380));
+        pair(&mut r, 400, 40, 60);
+        r.receive(700, &[0xb0, 12, 40]);
+        r.poll(705).unwrap();
+        // The isolated X must expire before Y-only activity.
+        for (ms, y) in [(1000, 20), (1020, 40), (1040, 80)] {
+            r.receive(ms, &[0xb0, 13, y]);
+            r.poll(ms + 5).unwrap();
+        }
+        pair(&mut r, 1340, 40, 10);
+        pair(&mut r, 1360, 41, 11);
+        assert!(r.sink.0.is_empty());
+        pair(&mut r, 1380, 40, 25);
+        assert!(matches!(
+            r.sink.0.as_slice(),
+            [Action::Move(Mode::Absolute, [x, y])] if *x == 40. / 127. && *y == 102. / 127.
+        ));
+    }
+
+    #[test]
+    fn resting_chatter_preserves_proof_and_does_not_hide_a_new_spring_back() {
+        let mut r = verified_preview();
+        pair(&mut r, 400, 118, 115);
+        assert!(r.session.xy_ready());
+        r.poll(700).unwrap();
+        assert!(r.session.xy_ready());
+        // Starting at the preceding endpoint still counts as the true origin.
+        pair(&mut r, 710, 117, 116);
+        pair(&mut r, 730, 5, 10);
+        pair(&mut r, 750, 70, 65);
+        pair(&mut r, 770, 117, 116);
+        r.poll(1070).unwrap();
+        assert!(!r.session.xy_ready() && r.session.xy.short_travel);
+        assert!(r.sink.0.is_empty());
+    }
+
+    #[test]
     fn touch_messages_preclude_coordinate_only_proof() {
         for touch in [0, 64, 127] {
             let mut r = Rig::new(Config::default());

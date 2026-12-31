@@ -1,4 +1,5 @@
 //! Forward only explicitly selected performance controls. No desktop actions.
+use crate::input::Inbox;
 use crate::mapping::Mapping;
 use crate::output::{Destination, Route, destinations};
 use crate::pad::{Config, Message};
@@ -39,6 +40,14 @@ impl<S: Sink> Active<S> {
             count: 0,
             sent: 0,
         }
+    }
+
+    fn forward(&mut self, inbox: &Inbox, now: Instant, at: Instant, msg: Message) -> Result<()> {
+        // A previous write may have blocked while the source disappeared,
+        // the queue overflowed, or the packet expired. Only Drop's neutral
+        // touch is allowed to bypass these checks.
+        inbox.check_delivery(Instant::now().max(now), at)?;
+        self.send(at, msg)
     }
 
     fn send(&mut self, at: Instant, msg: Message) -> Result<()> {
@@ -133,6 +142,7 @@ impl Router {
         session: &mut Session,
         now: Instant,
         packets: Vec<(Instant, Message)>,
+        inbox: &Inbox,
     ) -> Result<()> {
         let cfg = session.cfg;
         let base = cfg.base();
@@ -152,10 +162,7 @@ impl Router {
                 self.values[i] = Some(value);
             }
             if let Some(a) = self.active.as_mut() {
-                // A busy output can block a send long enough to invalidate
-                // the rest of a batch that passed the initial age check.
-                ensure_fresh(Instant::now().max(now), at)?;
-                a.send(at, msg)?;
+                a.forward(inbox, now, at, msg)?;
             }
         }
         Ok(())

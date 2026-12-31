@@ -12,6 +12,26 @@ fn drawing(mode: Mode) -> Rig {
 }
 
 #[test]
+fn fast_key_polling_ends_when_only_a_new_touch_can_start_a_stroke() {
+    let mut r = drawing(Absolute);
+    assert!(!r.session.pad.needs_pen_poll());
+    frame(&mut r, 10, &[(102, 127), (12, 50), (13, 60)]);
+    assert!(r.session.pad.needs_pen_poll());
+    r.poll(920).unwrap();
+    assert!(r.session.pad.interrupted && !r.session.pad.needs_pen_poll());
+    frame(&mut r, 940, &[(102, 0), (102, 127), (12, 50), (13, 60)]);
+    r.session.pen_lift = Lift::Shift;
+    r.poll(950).unwrap();
+    assert!(r.session.pad.needs_pen_poll());
+    r.session.pen_lift = Lift::Control;
+    r.poll(960).unwrap();
+    assert!(!r.session.pad.needs_pen_poll());
+    r.session.pen_lift = Lift::None;
+    frame(&mut r, 970, &[(102, 0), (102, 127), (12, 25), (13, 26)]);
+    assert!(r.session.pad.needs_pen_poll() && r.session.pad.drawing);
+}
+
+#[test]
 fn clock_and_duplicate_messages_cannot_leave_the_button_down() {
     let mut r = drawing(Relative);
     frame(&mut r, 10, &[(102, 127), (12, 30), (13, 30)]);

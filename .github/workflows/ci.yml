@@ -48,6 +48,9 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --all-targets --locked --release -- -D warnings
           cargo test --locked --release
+      - name: Check release safeguards without credentials
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Build native desktop
         if: runner.os != 'macOS'
         run: cargo build --locked --release
@@ -73,6 +76,7 @@ jobs:
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           cargo build --locked --release --target x86_64-apple-darwin --target aarch64-apple-darwin
           bash scripts/package-mac.sh
+          python3 -B scripts/mac_packages.py trial
       - name: Upload test build and its simulator screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

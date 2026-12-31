@@ -129,6 +129,7 @@ fn rate_limit_counts_only_routed_packets_and_resets_every_hundred_ms() {
 #[test]
 fn monitoring_a_stroke_updates_values_without_mouse_or_drawing_actions() {
     let start = Instant::now();
+    let (_capture, inbox) = crate::input::channel(start);
     let at = start + Duration::from_millis(20);
     for draw in [false, true] {
         let mut router = Router::default();
@@ -150,14 +151,14 @@ fn monitoring_a_stroke_updates_values_without_mouse_or_drawing_actions() {
             (at, cc(2, 12, 30)),
             (at, cc(1, 16, 40)),
         ];
-        router.receive(&mut session, at, packets).unwrap();
+        router.receive(&mut session, at, packets, &inbox).unwrap();
         assert_eq!(router.sent(), None);
         assert_eq!(router.values, [Some(90), Some(20), Some(110), Some(127)]);
         assert_eq!(session.monitor.len(), 7);
         assert!(!session.pad.down && !session.pad.drawing);
         assert_eq!(session.flush_delay(at), None);
         router
-            .receive(&mut session, at, vec![(at, cc(1, 102, 0))])
+            .receive(&mut session, at, vec![(at, cc(1, 102, 0))], &inbox)
             .unwrap();
         assert_eq!(router.values[3], Some(0));
         assert_eq!(session.pointer, [0.5; 2]);
@@ -173,6 +174,7 @@ fn monitoring_a_stroke_updates_values_without_mouse_or_drawing_actions() {
 #[test]
 fn stale_packet_rejects_the_entire_batch_before_monitoring() {
     let start = Instant::now();
+    let (_capture, inbox) = crate::input::channel(start);
     let now = start + Duration::from_millis(300);
     let mut session = Session::new(Config::default(), start);
     let mut router = Router::default();
@@ -180,7 +182,49 @@ fn stale_packet_rejects_the_entire_batch_before_monitoring() {
         (now, cc(1, 102, 127)),
         (start + Duration::from_millis(49), cc(1, 14, 42)),
     ];
-    assert!(router.receive(&mut session, now, packets).is_err());
+    assert!(router.receive(&mut session, now, packets, &inbox).is_err());
     assert!(session.monitor.is_empty());
     assert_eq!(router.values, [None; 4]);
+}
+
+#[test]
+fn disconnect_during_a_write_suppresses_following_controls_but_still_releases() {
+    struct Disconnect<'a> {
+        listener: Option<crate::input::Capture>,
+        writes: &'a mut Vec<[u8; 3]>,
+    }
+    impl Sink for Disconnect<'_> {
+        fn write(&mut self, msg: &[u8; 3]) -> Result<()> {
+            self.writes.push(*msg);
+            drop(self.listener.take());
+            Ok(())
+        }
+    }
+    let start = Instant::now();
+    let at = start + Duration::from_millis(1);
+    let (capture, inbox) = crate::input::channel(start);
+    let mut writes = vec![];
+    let sink = Disconnect {
+        listener: Some(capture),
+        writes: &mut writes,
+    };
+    let mut active = Active::new(sink, Config::default(), mapping(), start);
+    active.forward(&inbox, at, at, cc(1, 102, 127)).unwrap();
+    let e = active.forward(&inbox, at, at, cc(1, 12, 34)).unwrap_err();
+    assert!(e.to_string().contains("closed"));
+    drop(active);
+    assert_eq!(writes, [[0xbf, 80, 127], [0xbf, 80, 0]]);
+}
+
+#[test]
+fn delayed_forwarding_checks_packet_age_again() {
+    let start = Instant::now();
+    let at = start + Duration::from_millis(1);
+    let (_capture, inbox) = crate::input::channel(start);
+    let mut log = Recorder::default();
+    let mut active = Active::new(&mut log, Config::default(), mapping(), start);
+    let late = at + Duration::from_millis(251);
+    assert!(active.forward(&inbox, late, at, cc(1, 12, 91)).is_err());
+    drop(active);
+    assert!(log.writes.is_empty());
 }

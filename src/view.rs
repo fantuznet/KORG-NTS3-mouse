@@ -508,6 +508,43 @@ impl App {
                 ui.label(RichText::new(hint).color(Color::WHITE));
             });
         ui.add_space(10.);
+        if failed {
+            let clocks = self
+                .connected
+                .as_ref()
+                .map_or(0, |c| c.inbox.clock_ticks())
+                .saturating_sub(p.clocks_at_start);
+            ui.label(small("INPUT CHECK   /   OUTPUT OFF"));
+            ui.strong(p.probe.summary(clocks));
+            ui.label("Optional freeze test in Perform mode. Mute audio, hold the pad and tap one FX key twice. This changes the effect. Check its original state afterward.");
+            ui.horizontal_wrapped(|ui| {
+                for (i, n) in p.probe.modules().into_iter().enumerate() {
+                    ui.label(
+                        RichText::new(format!("FX{}   {n}", i + 1))
+                            .strong()
+                            .color(if n > 0 { GREEN } else { MUTED }),
+                    );
+                    ui.add_space(9.);
+                }
+                if !p.probe.has_data() && clocks > 0 {
+                    ui.label(small("CLOCK SEEN"));
+                }
+            });
+            ui.label("These counters show freeze changes. They cannot identify a standalone button press.");
+            ui.separator();
+            let mut exit = false;
+            let mut retry = false;
+            ui.horizontal(|ui| {
+                exit = ui.add(control("Use normal modes", GREEN, 162.)).clicked();
+                retry = ui.button("Try again").clicked();
+            });
+            if exit {
+                self.end_physical();
+            } else if retry {
+                self.begin_physical(Instant::now());
+            }
+            return;
+        }
         ui.label(small("LAYOUTS   /   PHYSICAL BUTTONS ONLY"));
         for (name, detail) in crate::layouts::NAMES.iter().zip([
             "Move from the current pointer position.",
@@ -525,9 +562,6 @@ impl App {
         }
         ui.separator();
         ui.label("Two matching passes unlock the layouts for this connection only. The app stays in Total until a fresh press.");
-        if failed && ui.button("Try again").clicked() {
-            self.begin_physical(Instant::now());
-        }
     }
 
     fn monitor_panel(&self, ui: &mut Ui) {

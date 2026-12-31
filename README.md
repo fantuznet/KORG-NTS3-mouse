@@ -51,7 +51,20 @@ keep the pad, FX DEPTH and knob clear. Wait one second, then tap and release
 the requested key once per prompt. Follow FX1 through FX4 twice. Allow a
 quarter second between taps and half a second after the last tap. If a
 prompt gets no distinct signal within eight seconds, the layouts stay locked.
-Choose **Try again** or **Exit FX layouts**.
+Choose **Try again** or **Use normal modes**.
+
+If the check stops, leave the panel open to see what the kit actually
+sends. The panel distinguishes clock alone, another channel, pad activity
+and FX state changes. It cannot move the mouse or forward MIDI.
+
+**Optional freeze check.** In Perform mode with audio muted, hold the
+pad and tap one FX key twice, then lift. Check that the effect returned
+to its original state. This gesture changes the sound. The four counters
+show module freeze reports (CC105, 109, 113, 117) during Total FX touch
+(CC102), counting the first state and subsequent changes. The test kit
+reported CC105 while the pad was held. This identifies FX1 freeze only.
+No individual press can be inferred from a saved or repeated effect state.
+See the [KORG manual, pages 16–17](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=16).
 
 Two matching passes leave the app in **Total · Neutral** with output off.
 Only a fresh physical key press can choose a layout. The pad continues to
@@ -242,11 +255,19 @@ changing this setting or switching between relative and absolute movement.
 | macOS 12+ | Allow the app in Privacy & Security → Accessibility when enabling | Universal Intel and Apple Silicon app, ad-hoc development signature only |
 | Linux x64 | ALSA MIDI and X11 with XTEST. Wayland sessions are preview only. | tar.gz built on Ubuntu 24.04 |
 
+For published builds use the [release downloads](https://github.com/fantuznet/KORG-NTS3-mouse/releases/latest).
+On Mac, choose the universal DMG when listed, open it, drag **NTS-3 Mouse**
+to **Applications**, eject the image and start the installed app. The ZIP
+is an alternative. No Homebrew installation is required. Grant Accessibility
+to the installed copy for desktop control. Try Draw on a blank canvas first.
+
 The [desktop checks](https://github.com/fantuznet/KORG-NTS3-mouse/actions)
-produce development archives and simulator screenshots. These are test builds.
-The Mac app has no Developer ID signature or notarization. The Intel job checks
-the universal binary has both slices and launches the Intel slice. Native
-Apple Silicon use still needs testing. No Homebrew installation is required.
+produce development archives and simulator screenshots. These builds and
+the original v0.1.0 Mac ZIP use an ad-hoc signature. Only use the release
+marked as notarized when you need Developer ID signing. The separate
+[release process](https://github.com/fantuznet/KORG-NTS3-mouse/blob/main/RELEASING.md)
+checks the ZIP and DMG on both Intel and Apple Silicon. Simulator tests
+exercise the windows with desktop and MIDI output off.
 
 Use stable Rust with Cargo. On Debian or Ubuntu install `libasound2-dev`,
 `libudev-dev`, `pkg-config`, `libxkbcommon-dev`, `libwayland-dev` and the
@@ -291,8 +312,10 @@ chooses the zone. Fine depth alone never clicks. Mute, freeze, notes, MIDI
 clock and other FX groups cannot move the pointer or click.
 
 Input loss, a program change on the selected channel, a full queue, stale
-events, a desktop error or five minutes without pointer activity stops live
-control. Reconnection never enables the mouse automatically. The optional
+events, an absolute display size change during use, a desktop error or
+five minutes without pointer activity stops live control. Reconnection
+never enables the mouse automatically. Bursts can share one redraw request
+while keeping the MIDI controls in order. The optional
 monitor holds the last 32 control changes in memory, with elapsed time in
 milliseconds. The app does not record audio or write MIDI logs.
 

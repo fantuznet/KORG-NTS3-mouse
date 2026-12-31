@@ -1,0 +1,100 @@
+name: Notarize NTS-3 Mouse
+run-name: Universal Mac release · ${{ github.ref_name }} · build ${{ inputs.build }}
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Successful Desktop adapter run ID on main at the tagged commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mac-notary-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUILD_RUN: ${{ inputs.build }}
+
+jobs:
+  plan:
+    if: github.repository == 'fantuznet/KORG-NTS3-mouse' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      source: ${{ steps.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Check tag, main, all three builds and exact Mac artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/apple_release.py plan
+
+  sign:
+    needs: plan
+    environment: apple-signing
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Recheck approved source and stage the verified universal bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SOURCE: ${{ needs.plan.outputs.source }}
+        run: python3 -B scripts/apple_release.py stage
+      - name: Sign and submit the app and disk image separately
+        env:
+          APPROVED_SOURCE: ${{ needs.plan.outputs.source }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_ID: ${{ secrets.APPLE_SIGN_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: python3 -B scripts/apple_release.py sign
+      - name: Preserve the accepted files for verification and retries
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nts3-notarized-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  verify:
+    needs: [plan, sign]
+    name: Native verification · ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-26-intel, arch: x86_64}
+          - {runner: macos-26, arch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/signed
+      - name: Validate identical signed downloads, mounted image, tickets and native previews
+        env:
+          ARCH: ${{ matrix.arch }}
+          APPROVED_SOURCE: ${{ needs.plan.outputs.source }}
+        run: python3 -B scripts/apple_release.py verify
