@@ -115,7 +115,7 @@ def _check_app(app, version, signed):
 
 
 def _preview(installed, version, arch, source):
-    for mode in ("--smoke-window", "--smoke-draw"):
+    for mode in ("--smoke-window", "--smoke-draw", "--smoke-gestures"):
         work = installed.parent / mode
         work.mkdir()
         env = {"HOME": str(work), "TMPDIR": str(work), "PATH": "/usr/bin:/bin"}

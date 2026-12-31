@@ -7,6 +7,7 @@ use eframe::egui::{
 use std::time::Instant;
 
 mod area_map;
+mod gestures;
 
 const INK: Color = Color::from_rgb(24, 37, 50);
 const MUTED: Color = Color::from_rgb(81, 99, 110);
@@ -18,7 +19,7 @@ const DANGER: Color = Color::from_rgb(168, 48, 33);
 const OFF: Color = Color::from_rgb(187, 201, 206);
 
 // Capture the application's own framebuffer before swap. No desktop capture.
-pub fn check_window(image: &egui::ColorImage, draw: bool) -> anyhow::Result<()> {
+pub fn check_window(image: &egui::ColorImage, draw: bool, guide: bool) -> anyhow::Result<()> {
     if std::env::args().any(|s| s == "--snapshot") {
         let file = std::fs::File::create_new("nts3-preview.png")?;
         let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
@@ -27,7 +28,9 @@ pub fn check_window(image: &egui::ColorImage, draw: bool) -> anyhow::Result<()> 
         let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
         encoder.write_header()?.write_image_data(&bytes)?;
     }
-    let expected_colors: &[Color] = if draw {
+    let expected_colors: &[Color] = if guide {
+        &[PAPER, INK]
+    } else if draw {
         &[OFF, INK]
     } else {
         &[MINT, ORANGE, INK]
@@ -369,7 +372,9 @@ impl App {
                             {
                                 self.toggle();
                             }
-                            let hint = if !self.keys_clear() {
+                            let hint = if !live && !self.keys_clear() && self.physical.as_ref().is_some_and(|p| p.gestures.is_some()) {
+                                "Finish the gesture and lift before enabling output."
+                            } else if !self.keys_clear() && !live {
                                 "Release the FX button and pause before starting."
                             } else if self.session.pad.interrupted {
                                 "Stroke paused for safety. Lift completely before drawing again."
@@ -391,10 +396,12 @@ impl App {
                                 "Ready. Position your canvas before drawing."
                             } else if self.session.cfg.draw {
                                 "Draw needs touch and lift. Try one stroke with a full lift."
-                            } else if self.session.xy_ready() {
+                            } else if self.allow_xy() {
                                 "Full XY travel verified. Pause to reposition."
                             } else if self.session.pad.down {
                                 "Lift your finger to finish the preview. Check HOLD if it stays down."
+                            } else if self.physical.as_ref().is_some_and(|p| p.gestures.is_some()) && self.session.xy.preview.is_some() {
+                                "Pad + FX needs touch and lift. Exit FX layouts to use XY alone."
                             } else if self.session.xy.short_travel {
                                 "No lift. Try corner to corner. If it springs back, check HOLD and restart with the pad clear."
                             } else if self.session.xy.preview.is_some() {
@@ -426,27 +433,42 @@ impl App {
 
     fn layout_row(&mut self, ui: &mut Ui) -> bool {
         if let Some(p) = &self.physical {
+            let mut park = false;
             let name = p
                 .slot
                 .map(|i| crate::layouts::NAMES[i])
                 .unwrap_or("Total · Neutral");
             let exit = ui
                 .horizontal(|ui| {
-                    ui.label(small("PHYSICAL FX"));
+                    ui.label(small(if p.gestures.is_some() { "PAD + FX" } else { "STANDALONE FX" }));
                     ui.strong(name);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.button("Exit FX layouts").clicked()
+                        let exit = ui.button("Exit FX layouts").clicked();
+                        if p.gestures.is_some() && p.slot.is_some() {
+                            park = ui.button("Switch layout")
+                                .on_hover_text("Stop output and return to Neutral. Keep verified gestures for this connection.")
+                                .clicked();
+                        }
+                        exit
                     })
                     .inner
                 })
                 .inner;
             if exit {
                 self.end_physical();
+            } else if park {
+                self.park_gestures(Instant::now());
+            } else if let Some(g) = &p.gestures
+                && p.slot.is_some()
+            {
+                let live = self.desktop.is_some() || self.router.sent().is_some();
+                gestures::indicator(ui, g, live);
             }
-            return exit;
+            return exit || park;
         }
         let mut tool = self.tool;
         let mut check = false;
+        let mut gestures = false;
         ui.horizontal(|ui|{
             ui.label(small("MODE"));
             ui.selectable_value(&mut tool, Tool::Mouse, "Mouse");
@@ -454,11 +476,22 @@ impl App {
             ui.selectable_value(&mut tool, Tool::Midi, "MIDI");
             if self.connected.as_ref().is_some_and(|c|crate::midi::is_kit(&c.port.name)) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    check=ui.add_enabled(self.desktop.is_none() && self.router.sent().is_none(),
-                        Button::new("Check FX buttons")).on_hover_text("Stop live output first. Test whether each physical FX key sends a distinct MIDI control.").clicked();
+                    let idle = self.desktop.is_none() && self.router.sent().is_none();
+                    gestures = ui.add_enabled(idle, Button::new("Pad + FX"))
+                        .on_hover_text("Check pad gestures for FX1–4 and PERFORM. Gestures change the sound. Mute audio before testing.")
+                        .on_disabled_hover_text("Stop live output before checking gestures.")
+                        .clicked();
+                    check = ui.add_enabled(idle, Button::new("Standalone FX"))
+                        .on_hover_text("For kits that send distinct button presses without touching the pad.")
+                        .on_disabled_hover_text("Stop live output before checking buttons.")
+                        .clicked();
                 });
             }
         });
+        if gestures {
+            self.begin_gestures(Instant::now());
+            return true;
+        }
         if check {
             self.begin_physical(Instant::now());
             return true;
@@ -472,6 +505,13 @@ impl App {
 
     fn key_guide(&mut self, ui: &mut Ui) {
         let Some(p) = &self.physical else { return };
+        if let Some(g) = &p.gestures {
+            if gestures::guide(ui, g, self.session.cfg.channel) {
+                self.enable_gestures(Instant::now());
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         ui.add_space(10.);
         let failed = p.keys.failure().is_some();
         let ready = p.keys.ready();
@@ -516,7 +556,7 @@ impl App {
                 .saturating_sub(p.clocks_at_start);
             ui.label(small("INPUT CHECK   /   OUTPUT OFF"));
             ui.strong(p.probe.summary(clocks));
-            ui.label("Optional freeze test in Perform mode. Mute audio, hold the pad and tap one FX key twice. This changes the effect. Check its original state afterward.");
+            ui.label("For a freeze test, mute audio in Perform mode. Touch the pad and tap one active FX key. Lift, then long-press the blinking key with the pad clear and release it.");
             ui.horizontal_wrapped(|ui| {
                 for (i, n) in p.probe.modules().into_iter().enumerate() {
                     ui.label(
@@ -534,11 +574,15 @@ impl App {
             ui.separator();
             let mut exit = false;
             let mut retry = false;
+            let mut gestures = false;
             ui.horizontal(|ui| {
-                exit = ui.add(control("Use normal modes", GREEN, 162.)).clicked();
+                gestures = ui.add(control("Try Pad + FX", GREEN, 142.)).clicked();
+                exit = ui.button("Use normal modes").clicked();
                 retry = ui.button("Try again").clicked();
             });
-            if exit {
+            if gestures {
+                self.begin_gestures(Instant::now());
+            } else if exit {
                 self.end_physical();
             } else if retry {
                 self.begin_physical(Instant::now());
@@ -1013,6 +1057,68 @@ mod simulator {
             Instant::now() - std::time::Duration::from_secs(1),
         );
         (app, ctx)
+    }
+
+    #[test]
+    fn pad_fx_check_shows_every_signal_and_exits_to_manual_preview() {
+        let (mut app, ctx) = demo();
+        app.select_tool(Tool::Draw);
+        app.begin_gestures(Instant::now());
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(708., 614.));
+        let render = |app: &mut App, events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(viewport),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.draw(ctx),
+            )
+        };
+        // Give the grid a pass to measure its columns.
+        render(&mut app, vec![]);
+        let window = render(&mut app, vec![]);
+        let position = |label: &str| {
+            window
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        let center = t.visual_bounding_rect().center();
+                        assert!(
+                            viewport.contains(center) && clipped.clip_rect.contains(center),
+                            "{label}"
+                        );
+                        Some(center)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"))
+        };
+        for signal in ["CC105", "CC109", "CC113", "CC117", "CC103"] {
+            position(signal);
+        }
+        let enable = position("Use verified gestures");
+        let exit = position("Exit FX layouts");
+        for down in [true, false] {
+            render(&mut app, press(enable, down));
+        }
+        assert!(app.neutral() && !app.can_arm());
+        assert!(
+            !app.physical
+                .as_ref()
+                .unwrap()
+                .gestures
+                .as_ref()
+                .unwrap()
+                .enabled()
+        );
+        for down in [true, false] {
+            render(&mut app, press(exit, down));
+        }
+        assert!(app.physical.is_none());
+        assert_eq!(app.tool, Tool::Draw);
+        assert!(app.desktop.is_none() && app.router.sent().is_none());
     }
 
     #[test]
