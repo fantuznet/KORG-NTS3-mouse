@@ -6,6 +6,8 @@ use eframe::egui::{
 };
 use std::time::Instant;
 
+mod area_map;
+
 const INK: Color = Color::from_rgb(24, 37, 50);
 const MUTED: Color = Color::from_rgb(81, 99, 110);
 const PAPER: Color = Color::from_rgb(245, 246, 244);
@@ -225,6 +227,7 @@ impl App {
                             self.midi_panel(ui);
                             return;
                         }
+                        let previous_area = self.area;
                         self.surface(ui);
                         ui.horizontal(|ui| {
                             let [left, right] = self.session.clicks;
@@ -277,13 +280,16 @@ impl App {
                                             .fixed_decimals(2)
                                             .suffix("x"),
                                     );
-                                } else {
+                                } else if !cfg.draw {
                                     ui.label("Map pad to display");
                                 }
                                 ui.checkbox(&mut cfg.smooth, "Smooth").on_hover_text(
                                     "Dampen small motions during touch. Each new touch starts fresh.",
                                 );
                             });
+                            if cfg.draw && cfg.mode == Mode::Absolute {
+                                area_map::controls(ui, &mut self.area);
+                            }
                             ui.horizontal(|ui| {
                                 if self.physical.is_some(){
                                     ui.label(small(format!("TOTAL FX    CH {}",cfg.channel)));
@@ -344,8 +350,9 @@ impl App {
                                 ui.label("Move until you lift");
                             });
                         }
-                        if prev != self.session.cfg {
+                        if prev != self.session.cfg || previous_area != self.area {
                             self.stop();
+                            ctx.request_repaint();
                         }
                         ui.separator();
                         ui.horizontal(|ui| {
@@ -730,19 +737,32 @@ impl App {
 
     fn surface(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
-        let h = (ui.available_height() - 236.).clamp(165., 355.);
-        let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        let strip = Rect::from_min_size(r.min, vec2(107., h));
-        let xy = Rect::from_min_max(pos2(strip.right() + 9., r.top()), r.max);
         let cfg = self.session.cfg;
+        let show_map = cfg.draw && cfg.mode == Mode::Absolute;
+        let rows = if show_map { 270. } else { 236. };
+        let h = (ui.available_height() - rows).clamp(165., 355.);
+        let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let strip = Rect::from_min_size(r.min, vec2(if show_map { 196. } else { 107. }, h));
+        let xy = Rect::from_min_max(pos2(strip.right() + 9., r.top()), r.max);
         let demo = self.connected.is_none() && self.desktop.is_none();
         if demo {
             let touch = ui
                 .interact(xy, ui.id().with("xy"), Sense::drag())
                 .on_hover_cursor(egui::CursorIcon::Crosshair);
-            let depth = ui
-                .interact(strip, ui.id().with("strip"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let depth = ui.interact(
+                strip,
+                ui.id().with("strip"),
+                if show_map {
+                    Sense::hover()
+                } else {
+                    Sense::click()
+                },
+            );
+            if !show_map && !cfg.draw && cfg.strip != StripMode::Off {
+                depth
+                    .clone()
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
             let now = Instant::now();
             let mut messages = Vec::new();
             let mut send = |cc, value| {
@@ -766,7 +786,8 @@ impl App {
                 self.demo_drag = false;
                 send(cfg.touch(), 0);
             }
-            if depth.clicked()
+            if !show_map
+                && depth.clicked()
                 && let Some(p) = depth.interact_pointer_pos()
             {
                 send(cfg.base() + 2, 127 - coarse(p.y, strip.y_range()));
@@ -776,6 +797,25 @@ impl App {
                 self.stop();
             }
         }
+        if show_map {
+            area_map::display(
+                ui,
+                strip,
+                &mut self.area,
+                self.session.pointer,
+                self.desktop.is_some(),
+            );
+        } else {
+            self.depth_strip(ui, strip);
+        }
+        let p = ui.painter();
+        p.rect_filled(xy, 10., INK);
+        self.paint_pad(p, xy, demo);
+    }
+
+    fn depth_strip(&self, ui: &Ui, strip: Rect) {
+        let cfg = self.session.cfg;
+        let h = strip.height();
         let p = ui.painter();
         p.rect_filled(strip, 10., INK);
         let top = Rect::from_min_max(strip.min, pos2(strip.right(), strip.top() + h * 57. / 128.));
@@ -818,7 +858,10 @@ impl App {
                 Color::WHITE,
             );
         }
-        p.rect_filled(xy, 10., INK);
+    }
+
+    fn paint_pad(&self, p: &egui::Painter, xy: Rect, demo: bool) {
+        let cfg = self.session.cfg;
         let grid = Color::from_rgb(48, 67, 81);
         for i in 1..16 {
             let x = xy.left() + i as f32 * xy.width() / 16.;
@@ -966,6 +1009,68 @@ mod simulator {
             .unwrap();
         assert!(app.session.xy_ready());
         assert!(!app.can_arm());
+    }
+
+    #[test]
+    fn the_display_map_accepts_a_drag_without_drawing_or_tapping_the_strip() {
+        let (mut app, ctx) = demo();
+        app.select_tool(Tool::Draw);
+        app.session.cfg.mode = Mode::Absolute;
+        app.area.set_size([25; 2]);
+        let panel = frame(&mut app, &ctx, vec![]);
+        let origin = panel.center();
+        let target = origin + vec2(60., 32.);
+        frame(&mut app, &ctx, press(origin, true));
+        frame(&mut app, &ctx, vec![Event::PointerMoved(target)]);
+        frame(&mut app, &ctx, press(target, false));
+        let [x, y] = app.area.center();
+        assert!(x > 0.8 && y > 0.8);
+        assert_eq!(app.session.strokes, 0);
+        assert_eq!(app.session.clicks, [0; 2]);
+        assert!(app.session.monitor.is_empty() && !app.can_arm());
+        let saved = app.area;
+        app.select_tool(Tool::Mouse);
+        assert_eq!(
+            app.area.for_mode(app.session.cfg),
+            crate::area::Area::default()
+        );
+        app.select_tool(Tool::Draw);
+        assert_eq!(app.area.for_mode(app.session.cfg), saved);
+    }
+
+    #[test]
+    fn area_preset_invalidates_the_old_preview_and_full_restores_the_display() {
+        let (mut app, ctx) = demo();
+        app.select_tool(Tool::Draw);
+        app.session.cfg.mode = Mode::Absolute;
+        let render = |app: &mut App, events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(630., 540.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.draw(ctx),
+            )
+        };
+        for (label, width) in [("25%", 25), ("50%", 50), ("Full", 100)] {
+            let window = render(&mut app, vec![]);
+            let pos = window
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("area preset visible");
+            app.session.pad.seen_stroke = true;
+            render(&mut app, press(pos, true));
+            render(&mut app, press(pos, false));
+            assert_eq!(app.area.size(), [width; 2]);
+            assert!(!app.session.preview_ready() && app.desktop.is_none());
+        }
     }
 
     #[test]

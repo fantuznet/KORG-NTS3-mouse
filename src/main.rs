@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod area;
 mod coordinates;
 mod desktop;
 mod fx_keys;
@@ -37,6 +38,7 @@ enum Tool {
 
 struct App {
     tool: Tool,
+    area: area::Area,
     physical: Option<layouts::Physical>,
     router: router::Router,
     ports: Vec<Port>,
@@ -55,6 +57,7 @@ impl App {
     fn new(smoke: Option<Rc<Cell<bool>>>) -> Self {
         let mut app = Self {
             tool: Tool::Mouse,
+            area: area::Area::default(),
             physical: None,
             router: router::Router::default(),
             ports: Vec::new(),
@@ -148,7 +151,7 @@ impl App {
             self.stop();
             return;
         }
-        let output = Desktop::open().and_then(|desktop| {
+        let output = Desktop::open(self.area.for_mode(self.session.cfg)).and_then(|desktop| {
             let keys = self.session.cfg.draw.then(pen::Keys::open).transpose()?;
             Ok((desktop, keys))
         });
@@ -315,6 +318,7 @@ fn main() -> Result<()> {
             if draw_preview {
                 app.select_tool(Tool::Draw);
                 app.session.cfg.mode = pad::Mode::Absolute;
+                app.area.set_size([25; 2]);
             }
             Ok(Box::new(app))
         }),
