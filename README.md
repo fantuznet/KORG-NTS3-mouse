@@ -514,6 +514,11 @@ in a local checkout. The pointer checks and MIDI demo work without a server.
 5. Check for **Pen up** and **0 interrupted**. Keep the pad clear,
    switch back to the adapter and choose **Stop mouse**.
 
+The canvas keeps strokes in memory for this page. Switch tabs, resize the
+window or leave full screen to inspect the same drawing. Lift first, since
+switching away or resizing during a stroke counts as an interruption.
+**Reset** (R) or reloading the page clears the drawing and counters.
+
 ### Live FX4 check
 
 1. Mute the audio and clear HOLD. Create a dedicated virtual cable
