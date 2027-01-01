@@ -8,8 +8,8 @@ identifies the NTS-3 as a MIDI device. No firmware change is needed.
 
 **Prototype** · The [KORG MIDI implementation chart](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=34)
 documents these controls. [Windows 11 hardware tests](#windows-11-hardware-results)
-confirmed all four Pad + FX shortcuts, absolute pointing, drawing and MIDI
-forwarding. Test the strip in preview before enabling clicks.
+confirmed all four Pad + FX shortcuts, relative and absolute pointing,
+drawing and MIDI forwarding. Test the strip in preview before enabling clicks.
 
 **[Open the interactive pad checks](https://fantuznet.github.io/KORG-NTS3-mouse/)**
 · [Download the offline ZIP](https://fantuznet.github.io/KORG-NTS3-mouse/nts3-pad-checks.zip)
@@ -264,6 +264,12 @@ of 64, then drifted back to X 127 after every lift. Both axes had about
 half their normal travel and the MIDI monitor showed no touch or release.
 That return can undo a relative swipe or pull an absolute pointer to the edge.
 
+**A lift message can still arrive after a bad position.** In a separate
+[FX1 check](#fx1-after-a-power-cycle), the kit reported a sharp increase
+in X just before CC102 went to zero. In preview, hold a finger still on
+the left side and lift straight up. If the dot pulls right, check the last
+CC12 values before the lift. Leave output off while troubleshooting.
+
 1. Check for a blinking **Hold** on the instrument. If present, release it
    with a long press of **PERFORM**.
 2. If tracking stays wrong, save any edits and mute audio. Use the rear
@@ -437,7 +443,7 @@ changing pages. Esc in the browser may only exit full screen.
 
 | Layout | What to try |
 | --- | --- |
-| [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | Turn FX DEPTH off. Start in the centre. Swipe, lift, wait half a second, then swipe again. A dashed gap marks a pause. Look for unexpected jumps. |
+| [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | [Try the three directions](#live-fx1-check). Lift and start elsewhere on the pad. The pointer should continue from its last position. A dashed gap marks a pause. |
 | [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | Turn off smoothing and FX DEPTH. Start the check. Aim for each circle and lift between touches. Look for five hits and zero clicks. |
 | [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | Centre a 25% × 25% area in Absolute Draw. Draw two lines with a full lift between them. Look for separate colours, two releases and zero interruptions. |
 | [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware or [check live forwarding](#live-fx4-check). Watch the dot follow the pad, the bar follow FX DEPTH and **Touch** return to **Up** on lift. |
@@ -452,6 +458,24 @@ directly measures the source, not the forwarded output.
 Results stay in the tab. To run offline, extract the ZIP and open
 `index.html`, or open it in [tools/pad-checks](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tools/pad-checks)
 in a local checkout. The pointer checks and MIDI demo work without a server.
+
+### Live FX1 check
+
+1. Mute audio and clear HOLD. Select **Mouse → Relative**, **Total FX**,
+   channel 1, speed **0.50×**, **Smooth** unchecked and **FX DEPTH → Off**.
+   You can select this layout in the app without pressing a physical FX key.
+2. In preview, sweep left to right and back, then lift. Check that the
+   dot follows both ways and stays put on lift. If it springs to one
+   side, [check tracking](#if-the-dot-springs-to-one-side-after-lift) first.
+3. Open the [FX1 page](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html).
+   Choose **Enable mouse** in the adapter, then click **Start here** with
+   your regular mouse. Leave that mouse still.
+4. Swipe from the left quarter to the centre. Lift for two seconds.
+   From the right quarter swipe up a little, lift for two seconds, then
+   swipe from the right quarter back to the centre and lift.
+5. Look for a right, up, left trail with no jump between strokes and
+   **Clicks 0**. Switch away from the page with the keyboard before moving
+   your regular mouse, then choose **Stop mouse** in the adapter.
 
 ### Live FX4 check
 
@@ -496,7 +520,24 @@ macOS and Linux is still open. The
 [recordings and replay tests](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#windows-v012)
 run in memory on all three platforms.
 
-**Live FX4 receiver in Chrome, 1 January 2027 (UTC).** In a separate run
+### FX1 after a power cycle
+
+On 1 January 2027 (UTC) we tested Relative mode in Chrome at 0.50× with
+smoothing and strip clicks off. Before restarting the kit, three stationary
+left-side touches showed X jumps of **+59, +58 and +68** in the final
+100 ms before lift. The jumps were already in the incoming MIDI.
+
+After a normal power cycle, the preview sweep covered X 0–127. Both
+browser passes recorded **zero clicks**. The final trail went right, up
+and left without the previous pull. Across the whole session, including
+preview, the listener recorded **13 touches, 13 releases and zero drops**.
+The largest net X change in the last 100 ms of a contact was two MIDI
+units. The cause of the earlier behaviour remains unknown.
+See the [recordings and replay results](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#fx1-before-and-after-restart).
+
+### Live FX4 receiver in Chrome
+
+On 1 January 2027 (UTC), in a separate run
 we selected MIDI in the app and sent the default mapping through loopMIDI.
 Chrome counted **647 mapped messages, six touch pairs and zero other CCs**.
 The independent receiver matched all 647 messages in order. FX DEPTH

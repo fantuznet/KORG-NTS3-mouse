@@ -7,6 +7,7 @@ use proptest::prelude::*;
 
 mod draw;
 mod landing;
+mod relative;
 
 #[test]
 fn offer_only_observed_pad_groups_and_never_auto_switch() {
