@@ -440,7 +440,7 @@ changing pages. Esc in the browser may only exit full screen.
 | [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | Turn FX DEPTH off. Start in the centre. Swipe, lift, wait half a second, then swipe again. A dashed gap marks a pause. Look for unexpected jumps. |
 | [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | Turn off smoothing and FX DEPTH. Start the check. Aim for each circle and lift between touches. Look for five hits and zero clicks. |
 | [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | Centre a 25% × 25% area in Absolute Draw. Draw two lines with a full lift between them. Look for separate colours, two releases and zero interruptions. |
-| [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware. For the default channel 1 mapping, choose a dedicated virtual input in the browser, select its output in the app, then start forwarding. Compare the mapped counts and check Touch returns to Up. |
+| [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware or [check live forwarding](#live-fx4-check). Watch the dot follow the pad, the bar follow FX DEPTH and **Touch** return to **Up** on lift. |
 
 Pointer checks observe events in the test area. A browser cannot tell
 which mouse moved, prove a physical lift, or see clicks outside the page.
@@ -452,6 +452,26 @@ directly measures the source, not the forwarded output.
 Results stay in the tab. To run offline, extract the ZIP and open
 `index.html`, or open it in [tools/pad-checks](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tools/pad-checks)
 in a local checkout. The pointer checks and MIDI demo work without a server.
+
+### Live FX4 check
+
+1. Mute the audio and clear HOLD. Create a dedicated virtual cable
+   (we used loopMIDI on Windows). Keep it separate from the kit's outputs.
+2. In the app, select **MIDI**, choose the kit input and click **Monitor**.
+   If Pad + FX4 already opened the monitor, keep that connection. Use
+   **Total FX**, channel 1 and the default mapping. Choose the virtual
+   cable as the output.
+3. In the [FX4 receiver](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html),
+   click **Choose MIDI input**, allow MIDI access and select the same
+   virtual cable. Check for **Live** and zero counters, then click
+   **Start forwarding** in the app.
+4. Swipe across the pad, lift, swipe up and lift again. Look for two
+   touch pairs. Sweep FX DEPTH and return it to its starting value.
+   The depth bar should move while the pair count stays fixed.
+5. Compare **Mapped CCs** with the app's sent count while the pad is
+   clear. Click **Stop forwarding** and move the strip once more. Only the
+   app's meter should change. **Stop listening** keeps the last readings
+   in the browser.
 
 ## Windows 11 hardware results
 
@@ -475,6 +495,15 @@ one Windows setup with the default MIDI mapping. Physical testing on
 macOS and Linux is still open. The
 [recordings and replay tests](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#windows-v012)
 run in memory on all three platforms.
+
+**Live FX4 receiver in Chrome, 1 January 2027 (UTC).** In a separate run
+we selected MIDI in the app and sent the default mapping through loopMIDI.
+Chrome counted **647 mapped messages, six touch pairs and zero other CCs**.
+The independent receiver matched all 647 messages in order. FX DEPTH
+covered 0–127. After forwarding stopped the kit sent 48 more depth changes.
+The app's meter moved and Chrome stayed at 647. The
+[message counts](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#live-fx4-receiver)
+vary with the length and speed of each gesture.
 
 ## Additional hardware checks before release
 

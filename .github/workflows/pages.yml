@@ -6,6 +6,7 @@ on:
       - tools/pad-checks/**
       - tests/pad-checks.html
       - tests/fixtures/windows-v012/fx4-received.csv
+      - tests/fixtures/windows-v012/fx4-web-*.csv
       - .github/workflows/pages.yml
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - tools/pad-checks/**
       - tests/pad-checks.html
       - tests/fixtures/windows-v012/fx4-received.csv
+      - tests/fixtures/windows-v012/fx4-web-*.csv
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -32,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Exercise all four pages with synthetic input and the FX4 receiver trace
+      - name: Exercise all four pages with synthetic input and FX4 recordings
         run: |
           python3 -m http.server 8123 --bind 127.0.0.1 &
           server=$!

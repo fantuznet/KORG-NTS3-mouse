@@ -69,28 +69,82 @@ async function check() {
   el('reset').click();
   count('strokes', 0);
 
-  // Replay only the independent receiver log. Never request device access.
+  // Replay independent recordings through the real page. Never request device access.
   const midi = await openCheck('midi-check');
   let render;
   midi.requestAnimationFrame = callback => { render = callback; return 1; };
-  const port = {name: 'Test input', state: 'connected', open: async () => {}, close: async () => {}};
-  Object.defineProperty(midi.navigator, 'requestMIDIAccess', {value: async () => ({inputs: [port]})});
-  await el('choose').onclick();
-  expect(!port.onmidimessage, 'No automatic port selection');
-  el('ports').value = '0';
-  await el('ports').onchange();
-  const csv = await (await fetch('fixtures/windows-v012/fx4-received.csv')).text();
-  for (const row of csv.trim().split('\n').slice(1)) {
-    const [, channel, cc, value] = row.split(',').map(Number);
-    port.onmidimessage({data: [0xb0 + channel - 1, cc, value]});
+  const inputs = ['Kit', 'Loopback'].map(name => ({
+    name, state: 'connected', open: async () => {}, close: async () => {}
+  }));
+  Object.defineProperty(midi.navigator, 'requestMIDIAccess', {value: async () => ({inputs})});
+  async function listen(index, file) {
+    const response = await fetch('fixtures/windows-v012/' + file);
+    expect(response.ok, 'Cannot load ' + file);
+    const rows = (await response.text()).trim().split('\n').slice(1);
+    await el('choose').onclick();
+    expect(inputs.every(port => !port.onmidimessage), 'No automatic port selection');
+    el('ports').value = String(index);
+    await el('ports').onchange();
+    count('mode', 'live');
+    count('status', inputs[index].name);
+    count('messages', 0);
+    let next = 0;
+    return (end = rows.length) => {
+      while (next < end) {
+        const [, channel, cc, value] = rows[next++].split(',').map(Number);
+        inputs[index].onmidimessage({data: [0xb0 + channel - 1, cc, value]});
+      }
+      render();
+    };
   }
-  render();
+  const original = await listen(1, 'fx4-received.csv');
+  original();
   count('messages', 452);
   count('pairs', 4);
   count('touch', 'Up');
   count('extra', 0);
   el('stop').click();
-  expect(port.onmidimessage === null, 'Receiver stopped');
+  expect(inputs[1].onmidimessage === null, 'Receiver stopped');
+
+  // Chrome + loopMIDI. Check the swipes, then the strip without another touch.
+  const loopback = await listen(1, 'fx4-web-received.csv');
+  loopback(3);
+  count('touch', 'Down');
+  count('x', 0);
+  count('y', 58);
+  loopback(215);
+  count('pairs', 2);
+  count('touch', 'Up');
+  loopback(463);
+  count('pairs', 5);
+  count('depth', '—');
+  loopback(498);
+  count('depth', 127);
+  loopback(516);
+  count('depth', 0);
+  count('pairs', 5);
+  count('messages', 516);
+  loopback();
+  el('stop').click();
+  count('mode', 'stopped');
+  count('messages', 647);
+  count('extra', 0);
+  count('pairs', 6);
+  count('touch', 'Up');
+  count('x', 58);
+  count('y', 41);
+  count('depth', 0);
+
+  // Only the kit saw the 48 later depth changes and the fine CCs.
+  const kit = await listen(0, 'fx4-web-input.csv');
+  kit();
+  count('messages', 695);
+  count('extra', 1038);
+  count('depth', 1);
+  count('pairs', 6);
+  count('touch', 'Up');
+  el('stop').click();
+
   // Simulate deferred repaint in a background tab. Stop must flush the final lift.
   let tick;
   midi.setInterval = callback => { tick = callback; return 1; };
