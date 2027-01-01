@@ -163,6 +163,8 @@ impl<M: Mouse> Drop for Desktop<M> {
 mod tests {
     use super::*;
     use crate::input::Output;
+    use crate::pad::{Config, StripMode};
+    use crate::reliability::replay_contacts;
     use enigo::{Axis, InputError, InputResult};
 
     struct Fake<'a> {
@@ -335,6 +337,66 @@ mod tests {
         let mut p = Pixels::default();
         assert_eq!(p.map(Mode::Absolute, [0., 1.], [1920, 1080]), [0, 1079]);
         assert_eq!(p.map(Mode::Absolute, [1., 0.], [1920, 1080]), [1919, 0]);
+    }
+
+    #[test]
+    fn windows_v012_absolute_reaches_each_observed_target_without_clicks() {
+        let csv = include_str!("../tests/fixtures/windows-v012/absolute.csv");
+        let cfg = Config {
+            mode: Mode::Absolute,
+            strip: StripMode::Off,
+            ..Config::default()
+        };
+        // Closest passes recorded by the browser, in physical contact order.
+        let hits = [[958, 539], [930, 308], [1404, 533], [474, 536], [924, 832]];
+        for frame_ms in [1, 16] {
+            let contacts = replay_contacts(csv, cfg, frame_ms);
+            assert_eq!(contacts.len(), hits.len());
+            let mut pixels = Pixels::default();
+            let mut last = None;
+            for (moves, hit) in contacts.iter().zip(hits) {
+                let mut reached = false;
+                for &action in moves {
+                    let Action::Move(Mode::Absolute, xy) = action else {
+                        panic!("Unexpected action {action:?}");
+                    };
+                    last = Some(pixels.map(Mode::Absolute, xy, [1920, 1080]));
+                    reached |= last == Some(hit);
+                }
+                assert!(reached, "missed {hit:?} with {frame_ms} ms polls");
+            }
+            assert_eq!(last, Some([956, 882]));
+        }
+    }
+
+    #[test]
+    fn windows_v012_draw_lifts_between_the_two_canvas_strokes() {
+        let csv = include_str!("../tests/fixtures/windows-v012/draw.csv");
+        let cfg = Config {
+            mode: Mode::Absolute,
+            draw: true,
+            ..Config::default()
+        };
+        let mut pixels = Pixels::default();
+        pixels.area.set_size([25; 2]);
+        for frame_ms in [1, 16] {
+            let strokes = replay_contacts(csv, cfg, frame_ms);
+            assert_eq!(strokes.len(), 2);
+            for stroke in strokes {
+                // Reposition before pressing so the gap stays blank.
+                let [start, Action::LeftDown, path @ .., Action::LeftUp] = stroke.as_slice() else {
+                    panic!("Expected one complete stroke");
+                };
+                assert!(!path.is_empty());
+                for &action in std::iter::once(start).chain(path) {
+                    let Action::Move(Mode::Absolute, xy) = action else {
+                        panic!("Unexpected action {action:?}");
+                    };
+                    let [x, y] = pixels.map(Mode::Absolute, xy, [1920, 1080]);
+                    assert!((720..=1199).contains(&x) && (405..=674).contains(&y));
+                }
+            }
+        }
     }
 
     #[test]

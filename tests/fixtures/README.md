@@ -40,6 +40,54 @@ post-HOLD lift. Missing intermediate motion makes this unsuitable for
 measuring smoothness or throughput. No port identifiers or wall-clock
 timestamps are included.
 
+## Windows v0.1.2
+
+The [physical test results](../../README.md#windows-11-hardware-results)
+come from the published Windows x64 build, a USB-connected NTS-3 KAOSS PAD
+kit and Windows 11 MIDI Services. The kit sent Total FX on MIDIIN2, channel
+1. The firmware version was not recorded. The shortcuts use effect freeze
+and HOLD states. The recordings below extend the earlier shortcut checks
+with pointer, drawing, routing and reset tests.
+
+Run the four regressions on any supported platform with
+`cargo test --locked --release windows_v012`. No controller, MIDI loopback
+or desktop permissions are needed. The tests use a simulated clock and
+memory-only outputs.
+
+| File | Events | What the regression checks |
+| --- | ---: | --- |
+| [absolute.csv](windows-v012/absolute.csv) | 1,184 | Five contacts, zero clicks and a stationary pointer between contacts. |
+| [draw.csv](windows-v012/draw.csv) | 421 | Two distinct drags inside the centred 25% area. Each starts with a move before the press and ends with a release. |
+| [fx4-input.csv](windows-v012/fx4-input.csv) | 1,210 | Two axes, the depth strip, fine values and four touch/lift pairs at their recorded times. |
+| [fx4-received.csv](windows-v012/fx4-received.csv) | 452 | Every byte of the default route must match the independent virtual-port receiver in arrival order. |
+| [perform.csv](windows-v012/perform.csv) | 28 | From MIDI preview, HOLD immediately parks the layout in Neutral. Clearing HOLD alone cannot rearm it. The delayed lift restores readiness. |
+
+Each file uses the monitor header `elapsed_ms,channel,cc,value`. These
+longer recordings came from independent listeners. We removed the input
+port index and subtracted the first event time in each excerpt. Row order,
+including ties, is significant. The first four files retain every control
+change in their respective test windows. For PERFORM, we kept every switch
+and the first and last value of each axis controller between switches, as
+in the earlier gesture fixture. No clock traffic or host identifiers are
+included.
+
+**Pointer and pen.** The browser recorded closest passes at (958, 539),
+(930, 308), (1404, 533), (474, 536) and (924, 832) in contact order.
+The last position was (956, 882). These screen coordinates are independent
+of the replay code. The drawing contacts lasted 1,083 ms and 1,104 ms,
+separated by 792 ms. Keyboard state is absent from the MIDI data, so the
+Shift preview check remains a manual observation.
+
+**Forwarding.** The receiver recorded 138 X (CC12), 182 Y (CC13), 124
+depth (CC14) and eight touch (CC102) messages. The 758 fine values
+(CC44/45/46) stay out of the 7-bit route. The receiver and input clocks
+started separately. Their timestamps cannot measure latency.
+
+**HOLD recovery.** CC103 went high at 542 ms and low at 20,557 ms.
+The reset swipe sent XY without a new touch-on. CC102 finally went low
+at 26,868 ms. The replay surrounds this excerpt with simulated FX4
+selections to check that the verified shortcuts survive the reset.
+
 ## How to reproduce
 
 1. Run `cargo test --locked --release reliability` to check the simulated
