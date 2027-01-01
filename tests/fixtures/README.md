@@ -49,7 +49,7 @@ kit and Windows 11 MIDI Services. The kit sent Total FX on MIDIIN2, channel
 and HOLD states. The recordings below extend the earlier shortcut checks
 with pointer, drawing, routing and reset tests.
 
-Run the five Rust regressions on any supported platform with
+Run the Windows capture regressions on any supported platform with
 `cargo test --locked --release windows_v012`. No controller, MIDI loopback
 or desktop permissions are needed. The tests use a simulated clock and
 memory-only outputs.
@@ -87,6 +87,50 @@ started separately. Their timestamps cannot measure latency.
 The reset swipe sent XY without a new touch-on. CC102 finally went low
 at 26,868 ms. The replay surrounds this excerpt with simulated FX4
 selections to check that the verified shortcuts survive the reset.
+
+### FX1 before and after restart
+
+The [live FX1 check](../../README.md#live-fx1-check) used Relative mouse
+at 0.50× with smoothing and FX DEPTH clicks off. We selected Relative in
+the app. The earlier Pad + FX1 test verified the shortcut separately.
+Run just these tests with `cargo test --locked --release windows_v012_fx1`.
+
+| Recording | Events | Contacts | What it contains |
+| --- | ---: | ---: | --- |
+| [Before restart](windows-v012/fx1-before-restart.csv) | 821 | 3 | Three consecutive stationary holds on the left side in preview. |
+| [After restart](windows-v012/fx1-after-restart.csv) | 602 | 15 | Five consecutive centre, left, right groups in preview. |
+| [FX1 web session](windows-v012/fx1-web.csv) | 2,296 | 13 | Both live passes and the intervening preview sweep, with zero reported drops. |
+
+These are three independent recordings from 1 January 2027 (UTC). Each
+file keeps every control change in its window, including fine values and
+ties. We removed the port index and subtracted the first timestamp.
+The preview excerpts start on touch and end on release. The web session
+also retains ten CC14/46 strip messages between contacts 9 and 10.
+
+**Measuring the pull.** Compare the last coarse X (CC12) known 100 ms
+before release with the last X preceding CC102 = 0. Before restart the
+pairs were **21 → 80, 28 → 86 and 20 → 88**. The last two updates share
+the millisecond of release but arrived first. Keep the original row order.
+After restart the absolute difference was at most two units in both
+recordings. All five left-side preview holds ended with zero net change
+over that interval.
+
+**Reading the trail.** The first pass covered contacts 1–8. Contact 9
+swept X from 0 to 127 and back in preview. Contacts 10–13 produced the
+final right, up, left trail, with two distinct touches moving up. Chrome
+reported largest steps of 5 and 65 CSS pixels and zero canvas clicks
+on both passes. The page measures pointer events from any mouse. Only
+the MIDI recording identifies the lifts.
+
+**Regression coverage.** The [FX1 tests](../../src/reliability/relative.rs)
+run the real mapper with one session per file at 1, 8, 16 and 33 ms polling
+intervals. They check that the pointer stays put between contacts and
+that no clicks occur, even when depth messages arrive. The first test
+pins the faulty values to the input so a future filter can suppress them.
+The recovered recordings check for sudden horizontal steps on re-touch.
+The last four movements are compared using a 1920 × 1080 reference screen
+before Windows pointer processing. They are independent of Chrome's
+reported distances.
 
 ### Live FX4 receiver
 
