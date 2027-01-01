@@ -173,6 +173,48 @@ fn physical_capture_verifies_each_shortcut_and_switches_only_in_preview() {
 }
 
 #[test]
+fn windows_v012_perform_parks_midi_until_the_reset_swipe_lifts() {
+    let mut app = App::new(Some(Default::default()));
+    let start = Instant::now();
+    app.begin_gestures(start);
+    // Only the four FX shortcuts were verified. PERFORM is still a stop.
+    app.physical.as_mut().unwrap().gestures = Some(verified());
+    let enter_midi = |app: &mut App, t| {
+        let mut poll = [cc(102, 127), cc(117, 127), cc(102, 0), cc(117, 0)]
+            .map(|msg| (t, msg))
+            .to_vec();
+        assert!(app.handle_gestures(t, &mut poll).unwrap());
+        assert_eq!(app.tool, Tool::Midi);
+        assert!(app.keys_clear() && app.router.sent().is_none());
+    };
+    enter_midi(&mut app, start + Duration::from_millis(1));
+
+    let trace = include_str!("../../tests/fixtures/windows-v012/perform.csv");
+    let mut parked = false;
+    let mut reset_motion = false;
+    let mut now = start;
+    for (ms, raw) in crate::reliability::capture_rows(trace) {
+        now = start + Duration::from_millis(ms + 2);
+        let msg = Message::parse(&raw).unwrap();
+        parked |= msg == cc(103, 127);
+        let blocked = app.handle_gestures(now, &mut vec![(now, msg)]).unwrap();
+        assert_eq!(blocked, parked, "at {ms} ms");
+        assert_eq!(app.neutral(), parked);
+        let g = app.physical.as_ref().unwrap().gestures.as_ref().unwrap();
+        assert_eq!(g.clear(), msg == cc(102, 0));
+        if raw[1] == 103 {
+            assert_eq!(g.active(4), raw[2] == 127);
+        }
+        reset_motion |= parked && !g.active(4) && matches!(raw[1], 12 | 13);
+    }
+    assert!(reset_motion);
+    let g = app.physical.as_ref().unwrap().gestures.as_ref().unwrap();
+    assert!(g.clear() && g.enabled());
+    assert_eq!(g.passes, [2, 2, 2, 2, 0]);
+    enter_midi(&mut app, now + Duration::from_millis(1));
+}
+
+#[test]
 fn hold_clears_live_output_and_consumes_delayed_reset_without_fresh_touch() {
     let mut g = verified();
     let t = Instant::now();

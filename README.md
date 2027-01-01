@@ -7,8 +7,9 @@ identifies the NTS-3 as a MIDI device. No firmware change is needed.
 ![Windows simulator showing the FX DEPTH click zones to the left of the XY pad](docs/preview.png)
 
 **Prototype** · The [KORG MIDI implementation chart](https://cdn.korg.com/us/support/download/files/00818d47aa65c6121fda6ff1af1a5bf1.pdf?response-content-disposition=inline%3Bfilename%3DNTS-3_kaoss_om_E2.pdf&response-content-type=application%2Fpdf%3B#page=34)
-documents these controls. A physical kit on Windows 11 confirmed pad motion,
-lift and both axis directions. Test the strip in preview before enabling clicks.
+documents these controls. [Windows 11 hardware tests](#windows-11-hardware-results)
+confirmed all four Pad + FX shortcuts, absolute pointing, drawing and MIDI
+forwarding. Test the strip in preview before enabling clicks.
 
 ## Try it
 
@@ -67,10 +68,12 @@ The app never changes effects on the kit to enable shortcuts.
    Only verify keys you intend to use. After at least one FX shortcut
    is verified, choose **Use verified gestures** to start in Neutral.
    A new gesture selects a layout. Verification never starts output.
-4. For PERFORM, use the same sequence. Long-press PERFORM and release
-   to clear HOLD. The kit may delay its lift signal. If prompted, swipe
-   once and lift to reset. This swipe is ignored. HOLD always stops
-   output in gesture mode, even if you skip its optional check.
+4. For PERFORM, use the same sequence. HOLD always stops output in
+   gesture mode, even if you skip its optional check. **Neutral** can
+   appear while HOLD is still active. With the pad clear, long-press
+   PERFORM and release it to clear blinking HOLD. If the app still
+   waits for lift, swipe once and lift. This reset swipe is ignored.
+   Wait for **Ready** before choosing another layout.
 
 The wizard shows module changes, freeze and release separately. It learns
 no new shortcuts after you enable it. **Exit FX layouts**, Esc in the app,
@@ -91,9 +94,6 @@ Lift and clear the freeze before starting again. Mouse and Draw require a
 fresh preview stroke with a real touch and lift. MIDI requires a separate
 **Start forwarding**. An unverified or conflicting switch parks output in
 Neutral. Clear all blinking effects on the kit before trying again.
-
-Physical MIDI observations and replay data are documented in the
-[fixture guide](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures).
 
 ## Check standalone FX buttons
 
@@ -211,8 +211,10 @@ retains the native Windows mouse speed and acceleration settings.
 
 ## MIDI
 
-Selecting **MIDI** stops desktop control and closes the input. You can
-select the NTS-3 directly in a DAW and leave this app disconnected.
+Selecting **MIDI** manually stops desktop control and closes the input.
+You can select the NTS-3 directly in a DAW and leave this app disconnected.
+**Pad + FX4** keeps the verified input open in monitoring mode. In that
+case, start at step 2 below. Forwarding always needs a separate start.
 To remap controls instead, use an existing MIDI output (for example a
 virtual MIDI cable connected to the DAW). Use a dedicated port on Windows.
 Closing the output can reset the port and interrupt other playing notes.
@@ -221,7 +223,8 @@ choose a port that the DAW can listen to. CC messages alone do not play notes.
 
 1. Choose the NTS-3 input and **Monitor**. Select the source FX group and
    channel. The four meters show the last received coarse values.
-2. Pick an output and channel (1–16). Drag or edit the output CC numbers
+2. Pick an output and channel (1–16). Use **Rescan** if you just created
+   a virtual port. Drag or edit the output CC numbers
    for X, Y, depth and touch. Disable any rows you do not want to send.
    Each enabled row needs a distinct CC between 0 and 119.
 3. Choose **Start forwarding**. Only new mapped 7-bit control changes go
@@ -342,8 +345,8 @@ in the current directory.
 ## MIDI reference
 
 **CC group** filters controller numbers within a MIDI channel. It does
-not change the instrument's bank or the outgoing signal. All four physical
-recordings on the Windows test kit carried **Total FX** pad data on channel 1.
+not change the instrument's bank or the outgoing signal. The Windows test
+kit carried **Total FX** pad data on channel 1 across all four layouts.
 Use FX 1–4 only when the incoming CC numbers match those rows. The monitor
 shows all groups and channels on the port. The app suggests a different
 input if the recent pad traffic misses the selected filter. It never changes
@@ -386,7 +389,7 @@ While connected in preview, expand **MIDI monitor** and choose **Copy trace**
 right after the gesture. This copies up to 32 control changes from the
 selected port, in time order, to the clipboard. Check the channel numbers
 before sharing. The trace contains no device name, note data or wall-clock
-timestamps. See the [fixture guide](tests/fixtures/README.md) for replay
+timestamps. See the [fixture guide](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures) for replay
 tests. No recorded messages are ever sent to your desktop.
 
 ## Automated hardware check
@@ -420,6 +423,29 @@ reported depth. Some taps produced no distinct burst. The
 also documents a separate FX DEPTH touch signal via NRPN 0:1. NRPN is off
 by default and the mapper currently uses ordinary CC messages. If the
 check cannot confirm individual taps, use **Off** for movement only.
+
+## Windows 11 hardware results
+
+We tested the [v0.1.2 Windows x64 release](https://github.com/fantuznet/KORG-NTS3-mouse/releases/tag/v0.1.2)
+with one NTS-3 KAOSS PAD kit on **MIDIIN2**, channel 1, **Total FX**.
+All four shortcuts passed the two-pass check. Each needed a pad touch
+and an active effect. FX2 and FX3 were off initially and were restored
+to off after testing. Standalone button taps produced no separate signal.
+
+| Gesture | What we observed |
+| --- | --- |
+| Pad + FX1 | Selected Relative mouse. A later PERFORM gesture returned it to Neutral. |
+| Pad + FX2 | With smoothing and strip clicks off, five touches reached all five targets on a 1920 × 1080 display. The pointer stayed put on lift. Both click counters stayed at zero. |
+| Pad + FX3 | In a centred 25% × 25% area, the canvas recorded two strokes, two releases and zero interruptions. In preview, holding Shift allowed movement and releasing it resumed drawing. |
+| Pad + FX4 | An independent loopMIDI receiver matched all 452 forwarded messages in order, including four touch and release pairs. |
+| Pad + PERFORM | From Relative, Draw and MIDI preview, the app returned to Neutral. HOLD could clear before the kit reported lift. A short swipe and lift completed the reset. |
+
+The app finished in **Total · Neutral**, **Ready**, with output off and
+the four shortcuts still verified for that connection. These checks cover
+one Windows setup with the default MIDI mapping. Physical testing on
+macOS and Linux is still open. The
+[recordings and replay tests](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#windows-v012)
+run in memory on all three platforms.
 
 ## Additional hardware checks before release
 

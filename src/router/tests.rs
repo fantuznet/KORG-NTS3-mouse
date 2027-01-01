@@ -29,6 +29,44 @@ fn mapping() -> Mapping {
 }
 
 #[test]
+fn windows_v012_fx4_matches_the_independent_loopback_receiver() {
+    use crate::reliability::capture_rows;
+
+    let input = include_str!("../../tests/fixtures/windows-v012/fx4-input.csv");
+    let received = include_str!("../../tests/fixtures/windows-v012/fx4-received.csv");
+    let start = Instant::now();
+    let mut log = Recorder::default();
+    let mut active = Active::new(&mut log, Config::default(), Mapping::default(), start);
+
+    // Keep even the fine CCs and timestamp ties. Arm just before the first touch.
+    let mut controls = 0;
+    for (ms, bytes) in capture_rows(input) {
+        let at = start + Duration::from_millis(ms + 1);
+        active.send(at, Message::parse(&bytes).unwrap()).unwrap();
+        controls += 1;
+    }
+    assert_eq!(controls, 1_210);
+    assert_eq!(active.sent, 452);
+    assert!(!active.touched);
+    drop(active); // Stopping after a lift must not add another release.
+
+    // The receiver has its own clock. Compare every message in arrival order.
+    assert_eq!(log.writes.len(), 452);
+    let mut expected = capture_rows(received).map(|(_, bytes)| bytes);
+    for (i, actual) in log.writes.iter().enumerate() {
+        assert_eq!(Some(*actual), expected.next(), "receiver message {}", i + 1);
+    }
+    assert_eq!(expected.next(), None);
+    let touches: Vec<_> = log
+        .writes
+        .iter()
+        .filter(|msg| msg[1] == 102)
+        .map(|msg| msg[2])
+        .collect();
+    assert_eq!(touches, [127, 0, 127, 0, 127, 0, 127, 0]);
+}
+
+#[test]
 fn only_selected_controls_received_after_start_reach_the_sink() {
     let before = Instant::now();
     let start = before + Duration::from_millis(1);

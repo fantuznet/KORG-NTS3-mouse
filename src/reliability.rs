@@ -152,23 +152,29 @@ fn disconnected_port_cannot_feed_reused_group_or_channel() {
     assert!(r.sink.0.is_empty());
 }
 
-fn replay(csv: &str, redraw_every: usize) -> Rig {
-    let mut r = Rig::new(Config::default());
+pub(crate) fn capture_rows(csv: &str) -> impl Iterator<Item = (u64, [u8; 3])> + '_ {
     let mut lines = csv.lines();
     assert_eq!(lines.next(), Some("elapsed_ms,channel,cc,value"));
     let mut last = 0;
-    for (i, line) in lines.enumerate() {
-        let columns: Vec<_> = line.split(',').collect();
-        assert_eq!(columns.len(), 4);
-        let ms = columns[0].parse::<u64>().unwrap();
-        assert!(ms >= last);
-        let ch = columns[1].parse::<u8>().unwrap();
-        assert!((1..=16).contains(&ch));
-        let raw = [
-            0xb0 | (ch - 1),
-            columns[2].parse().unwrap(),
-            columns[3].parse().unwrap(),
-        ];
+    lines.map(move |line| {
+        let mut fields = line.split(',');
+        let ms: u64 = fields.next().unwrap().parse().unwrap();
+        let [ch, cc, value]: [u8; 3] =
+            std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+        assert!(fields.next().is_none() && ms >= last, "{line}");
+        assert!(
+            (1..=16).contains(&ch) && cc <= 127 && value <= 127,
+            "{line}"
+        );
+        last = ms;
+        (ms, [0xb0 | (ch - 1), cc, value])
+    })
+}
+
+fn replay(csv: &str, redraw_every: usize) -> Rig {
+    let mut r = Rig::new(Config::default());
+    let mut last = 0;
+    for (i, (ms, raw)) in capture_rows(csv).enumerate() {
         if ms - last > 100 {
             r.poll(last + 5).unwrap();
         }
@@ -180,6 +186,43 @@ fn replay(csv: &str, redraw_every: usize) -> Rig {
     }
     r.poll(last + 5).unwrap();
     r
+}
+
+// Keep a single mapper across lifts. Advance a virtual clock so pairing and
+// pen timeouts also run during gaps, without sleeping or opening a device.
+pub(crate) fn replay_contacts(csv: &str, cfg: Config, frame_ms: u64) -> Vec<Vec<Action>> {
+    assert!(frame_ms > 0);
+    let mut rig = Rig::new(cfg);
+    let mut contacts = Vec::new();
+    let mut next_poll = frame_ms;
+    let mut landed = Some(rig.session.pointer);
+    for (elapsed, raw) in capture_rows(csv) {
+        let ms = elapsed + 1; // Session excludes events at or before activation.
+        while next_poll < ms {
+            rig.poll(next_poll).unwrap();
+            if let Some(point) = landed {
+                assert_eq!(rig.session.pointer, point);
+                assert!(rig.sink.0.is_empty());
+            }
+            next_poll += frame_ms;
+        }
+        assert!(rig.receive(ms, &raw));
+        if raw[1..] == [cfg.touch(), 127] {
+            assert!(landed.take().is_some());
+        } else if raw[1..] == [cfg.touch(), 0] {
+            assert!(landed.is_none());
+            assert!(!rig.session.pad.interrupted);
+            rig.poll(ms).unwrap();
+            assert!(rig.session.preview_ready() && !rig.session.pad.drawing);
+            contacts.push(std::mem::take(&mut rig.sink.0));
+            landed = Some(rig.session.pointer);
+        }
+    }
+    rig.poll(next_poll + 250).unwrap();
+    assert_eq!(landed, Some(rig.session.pointer));
+    assert!(rig.sink.0.is_empty());
+    assert_eq!(rig.session.clicks, [0; 2]);
+    contacts
 }
 
 #[test]
