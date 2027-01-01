@@ -445,7 +445,7 @@ changing pages. Esc in the browser may only exit full screen.
 | --- | --- |
 | [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | [Try the three directions](#live-fx1-check). Lift and start elsewhere on the pad. The pointer should continue from its last position. A dashed gap marks a pause. |
 | [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | [Try the five targets](#live-fx2-check). Lift between touches. Look for five hits and zero clicks. |
-| [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | Centre a 25% × 25% area in Absolute Draw. Draw two lines with a full lift between them. Look for separate colours, two releases and zero interruptions. |
+| [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | [Draw two lines, then try Shift](#live-fx3-check). Look for separate colours and a blank gap when you move with the pen up. |
 | [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware or [check live forwarding](#live-fx4-check). Watch the dot follow the pad, the bar follow FX DEPTH and **Touch** return to **Up** on lift. |
 
 Pointer checks observe events in the test area. A browser cannot tell
@@ -494,6 +494,25 @@ in a local checkout. The pointer checks and MIDI demo work without a server.
    the current position, which can differ if you moved past the centre.
 5. Look for **Targets 5 / 5**, **Clicks 0** and a pointer that stays put
    after each lift. Switch back with the keyboard and choose **Stop mouse**.
+
+### Live FX3 check
+
+1. Mute audio and clear HOLD. Select **Draw → Absolute**, **Total FX**,
+   channel 1 and **Smooth** unchecked. Choose **25%**, then **Centre**
+   if needed. In preview, draw a diagonal and lift. Check for **Pen up**.
+2. Open the [FX3 canvas](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html)
+   full screen on your main display. Check that all counters are zero.
+   With the pad clear, choose **Enable drawing** in the adapter and bring
+   the canvas back to the front. Each touch now presses the left button.
+3. Draw a line just above the middle of the pad, lift fully, then draw
+   another below it and lift. Look for two colours with no connecting
+   line, **2 strokes, 2 releases and 0 interrupted**.
+4. Start a new line. Keep your finger moving and hold **Shift**. The
+   pointer should move without drawing. Release Shift while still moving
+   and lift at the end. Look for a blank gap and **two more strokes and
+   releases** from that one touch.
+5. Check for **Pen up** and **0 interrupted**. Keep the pad clear,
+   switch back to the adapter and choose **Stop mouse**.
 
 ### Live FX4 check
 
@@ -565,6 +584,21 @@ and the pointer finished at (960, 751).
 All five touches had a release. The large rightward pull seen earlier
 in FX1 did not recur in this run. See the
 [coordinates and MIDI recording](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#live-fx2-positioning).
+
+### FX3 drawing and Shift in Chrome
+
+On 1 January 2027 we ran the [live drawing check](#live-fx3-check) in
+Absolute Draw with a centred 25% × 25% area. The first two touches
+produced separate coloured lines. Three more brought the total to five.
+During the last touch, we held and released Shift three times while
+moving. The kit reported a single **12.725-second contact**. Drawing
+resumed after each gap, adding four strokes without another pad touch.
+
+The adapter and Chrome both finished at **9 strokes** with the pen up.
+Chrome counted **9 releases and 0 interruptions**. The
+[MIDI capture and replay tests](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#live-fx3-drawing)
+cover all six live contacts. The tests simulate the Shift timing because
+the kit reports only the pad movement and touch state in this recording.
 
 ### Live FX4 receiver in Chrome
 

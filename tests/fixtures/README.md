@@ -169,6 +169,51 @@ drags and relative movement. The [input tests](../../src/reliability.rs)
 check the five X comparisons and verify that the simulated pointer stays
 still between contacts and after the final release.
 
+### Live FX3 drawing
+
+For the [FX3 canvas check](../../README.md#live-fx3-check) on 1 January
+2027, we selected Draw in the Windows v0.1.2 app with Absolute positioning,
+smoothing off and a centred 25% × 25% area. The earlier
+[draw.csv](windows-v012/draw.csv) covers the original two-stroke check
+after selecting Pad + FX3. This run used the app controls.
+
+| Phase | Physical contacts | MIDI messages | Chrome strokes | Releases | Interrupted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two separate lines | 2 | 538 | 2 | 2 | 0 |
+| Three more lines | 3 | 418 | 5 | 5 | 0 |
+| Three Shift holds during one touch | 1 | 2,077 | 9 | 9 | 0 |
+
+Contacts and messages are per phase. Chrome counters are cumulative.
+The first two contacts lasted 1,728 and 1,666 ms with a 417 ms gap.
+The operator saw two separate colours without a connecting line. During
+the last contact, the operator confirmed three Shift holds and saw a gap
+while repositioning. The adapter also finished at nine strokes and pen up.
+When we later brought Chrome forward, earlier marks were no longer visible
+although the counters remained. The cause is unknown.
+
+**Recording.** [fx3-web.csv](windows-v012/fx3-web.csv) contains all 3,033
+live control changes. We excluded two preview touches, removed the port
+column and subtracted the first live touch time. The file preserves the
+pauses between phases and the order of messages with equal timestamps.
+The listener reported zero drops. The last CC102 pair spans 72,001 to
+84,726 ms, one 12,725 ms contact. The kit sent only X (CC12/44), Y
+(CC13/45) and touch (CC102). No keyboard timing was recorded.
+
+**Replay.** Run `cargo test --locked --release windows_v012_fx3`.
+The [desktop tests](../../src/desktop.rs) replay one continuous session
+at 1, 8, 16 and 33 ms polling intervals. Without modifiers the six
+touches produce six strokes. The tests check the first and last mapped
+points on a 1920 × 1080 reference display, every move inside the drawing
+area, positioning before pressing, and silence between contacts.
+
+The [replay helper](../../src/reliability.rs) simulates holding Shift
+at 1,010–2,010, 4,510–5,510 and 9,010–10,010 ms **relative to the final
+touch**. We chose these intervals to exercise motion right, left and
+right again. With Shift the same pointer path produces four strokes
+during that contact. Each gap covers over 100 horizontal pixels with
+the button up. These checks exercise the adapter in memory. Canvas
+rendering and physical keyboard timing require a live check.
+
 ### Live FX4 receiver
 
 On 1 January 2027 (UTC) we ran the [live FX4 check](../../README.md#live-fx4-check)
