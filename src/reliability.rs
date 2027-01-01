@@ -172,6 +172,35 @@ pub(crate) fn capture_rows(csv: &str) -> impl Iterator<Item = (u64, [u8; 3])> + 
     })
 }
 
+// Compare the last X known 100 ms before lift with the last X before CC102
+// goes low. Preserve wire order when X and lift share a timestamp.
+fn lift_x(csv: &str) -> Vec<(u8, u8)> {
+    let mut xs = Vec::new();
+    let mut lifts = Vec::new();
+    for (ms, [_, cc, value]) in capture_rows(csv) {
+        match (cc, value) {
+            (102, 127) => xs.clear(),
+            (12, x) => xs.push((ms, x)),
+            (102, 0) => {
+                let &(_, start) = xs.iter().rfind(|(t, _)| t + 100 <= ms).unwrap();
+                lifts.push((start, xs.last().unwrap().1));
+            }
+            _ => {}
+        }
+    }
+    lifts
+}
+
+#[test]
+fn windows_v012_fx2_web_has_five_releases_without_the_fx1_rightward_pull() {
+    let csv = include_str!("../tests/fixtures/windows-v012/fx2-web.csv");
+    assert_eq!(capture_rows(csv).count(), 961);
+    assert_eq!(
+        lift_x(csv),
+        [(67, 66), (96, 96), (62, 62), (32, 32), (64, 64)]
+    );
+}
+
 fn replay(csv: &str, redraw_every: usize) -> Rig {
     let mut r = Rig::new(Config::default());
     let mut last = 0;

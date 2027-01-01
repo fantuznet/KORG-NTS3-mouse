@@ -15,25 +15,6 @@ fn relative() -> Config {
     }
 }
 
-// Compare the last X known 100 ms before lift with the last X before CC102
-// goes low. Keep wire order: two final X reports share the lift timestamp.
-fn lift_x(csv: &str) -> Vec<(u8, u8)> {
-    let mut xs = Vec::new();
-    let mut lifts = Vec::new();
-    for (ms, [_, cc, value]) in capture_rows(csv) {
-        match (cc, value) {
-            (102, 127) => xs.clear(),
-            (12, x) => xs.push((ms, x)),
-            (102, 0) => {
-                let &(_, start) = xs.iter().rfind(|(t, _)| t + 100 <= ms).unwrap();
-                lifts.push((start, xs.last().unwrap().1));
-            }
-            _ => {}
-        }
-    }
-    lifts
-}
-
 fn movement(action: &Action) -> [f32; 2] {
     let Action::Move(Mode::Relative, delta) = *action else {
         panic!("Unexpected FX1 output {action:?}");

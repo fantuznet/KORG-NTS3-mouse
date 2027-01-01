@@ -132,6 +132,43 @@ The last four movements are compared using a 1920 × 1080 reference screen
 before Windows pointer processing. They are independent of Chrome's
 reported distances.
 
+### Live FX2 positioning
+
+For the [FX2 web check](../../README.md#live-fx2-check) on 1 January 2027,
+we selected Absolute in the Windows v0.1.2 app with smoothing and FX DEPTH
+off. Chrome showed **5/5 targets, 0 clicks** on a 1920 × 1080 display.
+The earlier [absolute.csv](windows-v012/absolute.csv) came from the
+Pad + FX2 shortcut test. This run contains no FX button messages.
+
+The listener recorded 1,976 control changes across 12 contacts and
+reported zero drops. [fx2-web.csv](windows-v012/fx2-web.csv) contains
+all **961** messages from contacts 8–12, the five matching the web check.
+We removed the port column and subtracted the first touch time. Preserve
+arrival order, including ties. The excerpt spans 11,851 ms on channel 1
+and retains both coarse and fine coordinates (CC12/44 and CC13/45) and
+five CC102 touch and release pairs.
+
+| Target in contact order | Target centre | First mapped point | Closest hit in Chrome | Last mapped point | Coarse X before lift |
+| --- | --- | --- | --- | --- | --- |
+| Centre | 960, 540 | 958, 461 | 958, 543 | 995, 522 | 67 → 66 |
+| Right | 1440, 540 | 1764, 544 | 1441, 510 | 1441, 508 | 96 → 96 |
+| Upper | 960, 270 | 1093, 181 | 961, 261 | 935, 252 | 62 → 62 |
+| Left | 480, 540 | 97, 541 | 485, 541 | 480, 561 | 32 → 32 |
+| Lower | 960, 810 | 958, 885 | 960, 799 | 960, 751 | 64 → 64 |
+
+Chrome stored the closest pass to each centre and showed the final
+pointer at (960, 751). The first and last points for each contact come
+from the MIDI coordinates. The last column compares CC12 at 100 ms
+before release with the last value before lift, as in the FX1 check.
+No contact showed a large rightward pull in that interval.
+
+Run `cargo test --locked --release windows_v012_fx2`. The
+[desktop replay](../../src/desktop.rs) checks the first, closest and
+last points at 1, 8, 16 and 33 ms polling intervals. It rejects clicks,
+drags and relative movement. The [input tests](../../src/reliability.rs)
+check the five X comparisons and verify that the simulated pointer stays
+still between contacts and after the final release.
+
 ### Live FX4 receiver
 
 On 1 January 2027 (UTC) we ran the [live FX4 check](../../README.md#live-fx4-check)

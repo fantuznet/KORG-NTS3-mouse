@@ -444,7 +444,7 @@ changing pages. Esc in the browser may only exit full screen.
 | Layout | What to try |
 | --- | --- |
 | [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | [Try the three directions](#live-fx1-check). Lift and start elsewhere on the pad. The pointer should continue from its last position. A dashed gap marks a pause. |
-| [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | Turn off smoothing and FX DEPTH. Start the check. Aim for each circle and lift between touches. Look for five hits and zero clicks. |
+| [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | [Try the five targets](#live-fx2-check). Lift between touches. Look for five hits and zero clicks. |
 | [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | Centre a 25% × 25% area in Absolute Draw. Draw two lines with a full lift between them. Look for separate colours, two releases and zero interruptions. |
 | [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware or [check live forwarding](#live-fx4-check). Watch the dot follow the pad, the bar follow FX DEPTH and **Touch** return to **Up** on lift. |
 
@@ -476,6 +476,24 @@ in a local checkout. The pointer checks and MIDI demo work without a server.
 5. Look for a right, up, left trail with no jump between strokes and
    **Clicks 0**. Switch away from the page with the keyboard before moving
    your regular mouse, then choose **Stop mouse** in the adapter.
+
+### Live FX2 check
+
+1. Mute audio and clear HOLD. Select **Mouse → Absolute**, **Total FX**,
+   channel 1, **Smooth** unchecked and **FX DEPTH → Off**. You can leave
+   the physical FX2 module off when selecting Absolute in the app.
+2. In preview, swipe diagonally and lift. Hold the left quarter of the
+   pad for two seconds and lift straight up. If the dot pulls right,
+   [check tracking](#if-the-dot-springs-to-one-side-after-lift) before enabling output.
+3. Open the [FX2 page](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html)
+   full screen on the primary display at 100% zoom. Choose **Enable mouse**
+   in the adapter, return to the page and click **Start check** with your
+   regular mouse. Leave that mouse still.
+4. Aim for **centre → right → upper → left → lower**, lifting fully
+   between targets. Each circle keeps its closest hit. **Pointer** shows
+   the current position, which can differ if you moved past the centre.
+5. Look for **Targets 5 / 5**, **Clicks 0** and a pointer that stays put
+   after each lift. Switch back with the keyboard and choose **Stop mouse**.
 
 ### Live FX4 check
 
@@ -534,6 +552,19 @@ preview, the listener recorded **13 touches, 13 releases and zero drops**.
 The largest net X change in the last 100 ms of a contact was two MIDI
 units. The cause of the earlier behaviour remains unknown.
 See the [recordings and replay results](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#fx1-before-and-after-restart).
+
+### FX2 absolute positioning in Chrome
+
+On 1 January 2027 we selected Absolute in the Windows v0.1.2 app for a
+separate [five-target check](#live-fx2-check). Chrome recorded **5/5 targets
+and zero clicks** at 1920 × 1080. Replaying the 961 MIDI messages from
+those five touches reproduced every closest hit and the final pointer
+position. For example, the closest pass to the lower target was (960, 799)
+and the pointer finished at (960, 751).
+
+All five touches had a release. The large rightward pull seen earlier
+in FX1 did not recur in this run. See the
+[coordinates and MIDI recording](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tests/fixtures#live-fx2-positioning).
 
 ### Live FX4 receiver in Chrome
 
