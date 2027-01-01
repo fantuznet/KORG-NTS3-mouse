@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Offline pad checks · browser tests</title>
+<pre id="result">Running</pre>
+<iframe width="1200" height="820" title="Check under test"></iframe>
+<script>
+'use strict';
+const frame = document.querySelector('iframe');
+const result = document.getElementById('result');
+const el = id => frame.contentDocument.getElementById(id);
+const expect = (ok, message) => { if (!ok) throw new Error(message); };
+const openCheck = name => new Promise(resolve => {
+  frame.onload = () => resolve(frame.contentWindow);
+  frame.src = '../tools/pad-checks/' + name + '.html';
+});
+function pointer(target, type, x, y, buttons = 0) {
+  target.dispatchEvent(new PointerEvent('pointer' + type, {
+    pointerId: 1, pointerType: 'mouse', buttons, clientX: x, clientY: y, bubbles: true
+  }));
+}
+const count = (id, expected) => expect(el(id).textContent === String(expected), id + ' should be ' + expected);
+
+async function check() {
+  await openCheck('index');
+  expect(frame.contentDocument.querySelectorAll('a.card').length === 4, 'Launcher links');
+
+  await openCheck('relative-check');
+  el('start').click();
+  pointer(el('trace'), 'move', 600, 410);
+  pointer(el('trace'), 'move', 630, 450);
+  count('step', '50 px');
+  el('reset').click();
+  count('step', '—');
+
+  await openCheck('position-check');
+  pointer(el('field'), 'move', 600, 410);
+  count('hits', '0 / 5');
+  el('start').click();
+  for (const [x, y] of [[600,410],[300,410],[900,410],[600,205],[600,615]]) {
+    pointer(el('field'), 'move', x, y);
+  }
+  count('hits', '5 / 5');
+  count('clicks', 0);
+  pointer(el('field'), 'down', 600, 410, 1);
+  count('clicks', 1);
+  el('reset').click();
+  count('hits', '0 / 5');
+  count('clicks', 0);
+
+  await openCheck('draw-check');
+  const paper = el('paper');
+  // Synthetic events have no active OS pointer to capture.
+  paper.setPointerCapture = () => {};
+  for (const y of [375,445]) {
+    pointer(paper, 'down', 500, y, 1);
+    pointer(paper, 'move', 700, y, 1);
+    pointer(paper, 'up', 700, y);
+  }
+  count('strokes', 2);
+  count('releases', 2);
+  count('breaks', 0);
+  count('pen', 'Pen up');
+  pointer(paper, 'down', 500, 470, 1);
+  pointer(paper, 'cancel', 500, 470);
+  paper.dispatchEvent(new PointerEvent('lostpointercapture', {pointerId: 1}));
+  count('breaks', 1);
+  count('releases', 2);
+  el('reset').click();
+  count('strokes', 0);
+
+  // Replay only the independent receiver log. Never request device access.
+  const midi = await openCheck('midi-check');
+  let render;
+  midi.requestAnimationFrame = callback => { render = callback; return 1; };
+  const port = {name: 'Test input', state: 'connected', open: async () => {}, close: async () => {}};
+  Object.defineProperty(midi.navigator, 'requestMIDIAccess', {value: async () => ({inputs: [port]})});
+  await el('choose').onclick();
+  expect(!port.onmidimessage, 'No automatic port selection');
+  el('ports').value = '0';
+  await el('ports').onchange();
+  const csv = await (await fetch('fixtures/windows-v012/fx4-received.csv')).text();
+  for (const row of csv.trim().split('\n').slice(1)) {
+    const [, channel, cc, value] = row.split(',').map(Number);
+    port.onmidimessage({data: [0xb0 + channel - 1, cc, value]});
+  }
+  render();
+  count('messages', 452);
+  count('pairs', 4);
+  count('touch', 'Up');
+  count('extra', 0);
+  el('stop').click();
+  expect(port.onmidimessage === null, 'Receiver stopped');
+  // Simulate deferred repaint in a background tab. Stop must flush the final lift.
+  let tick;
+  midi.setInterval = callback => { tick = callback; return 1; };
+  el('demo').click();
+  for (let i = 0; i < 107; i++) tick();
+  count('messages', 292);
+  count('pairs', 2);
+  count('touch', 'Up');
+  result.textContent = 'All four checks passed';
+}
+check().catch(error => { result.textContent = String(error); });
+</script>
+</html>

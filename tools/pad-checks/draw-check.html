@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Drawing · NTS-3 Mouse</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #132634; background: #f2f7f4; font: 16px/1.4 "Segoe UI",system-ui,sans-serif; overflow: hidden; user-select: none }
+header, .tools, .stats, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px }
+header, footer { position: fixed; z-index: 2; left: 0; right: 0; justify-content: space-between; padding: 14px 2.5vw }
+header { top: 0; color: white; background: #132634; border-bottom: 1px solid #34505d }
+h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.02em }
+small { color: #70e5c1; font: 600 14px ui-monospace,monospace; margin-right: 8px }
+.stats { font-size: 14px; color: #cadae1; font-variant-numeric: tabular-nums }
+b { margin-left: 4px; font-size: 17px; color: #70e5c1 }
+.tools { gap: 8px }
+button, a { color: inherit; font-family: inherit; font-weight: 600; cursor: pointer }
+button { padding: 8px 13px; background: #223c4c; border: 1px solid #527080; border-radius: 6px; font-size: 14px }
+button:hover { border-color: #70e5c1 }
+a { margin-right: 10px; color: #ddf3ec; font-size: 14px; text-underline-offset: 4px }
+:focus-visible { outline: 3px solid #ffb365; outline-offset: 2px }
+footer { bottom: 0; pointer-events: none; font-size: 14px; justify-content: center; text-align: center }
+canvas, #field { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+canvas { cursor: crosshair; background: radial-gradient(#bad3ca 1px,transparent 1.3px) center/23px 23px }
+@media(max-width:950px) {
+  header { padding: 9px 14px; gap: 9px }
+  .stats { order: 3; width: 100%; justify-content: center; gap: 5px 14px }
+  footer { font-size: 13px; padding: 10px }
+}
+@media(max-width:580px) {
+  h1 { font-size: 16px }
+  .tools, header { justify-content: center }
+  b { font-size: 14px }
+  button { padding: 5px 9px }
+  .stats { font-size: 12px }
+}
+#pen[data-down="true"], #breaks.warn { color: #ffb365 }
+#guide { position: fixed; inset: 37.5%; border: 1.5px dashed #82a9a3; border-radius: 6px; pointer-events: none }
+#guide span { position: absolute; bottom: calc(100% + 6px); color: #355e61; font-size: 12px; white-space: nowrap; background: #f2f7f4 }
+footer { background: #f2f7f4ed }
+</style>
+</head>
+<body>
+<canvas id="paper" aria-label="Drawing canvas"></canvas>
+<div id="guide" aria-hidden="true"><span>25% area</span></div>
+<header>
+  <h1><small>FX3</small>Drawing</h1>
+  <div class="stats"><b id="pen">Pen up</b>
+    <span>Strokes <b id="strokes">0</b></span>
+    <span>Releases <b id="releases">0</b></span>
+    <span>Interrupted <b id="breaks">0</b></span></div>
+  <div class="tools">
+    <a href="index.html">← All checks</a>
+    <button id="full" hidden>Full screen</button>
+    <button id="reset" title="Reset (R)">Reset</button>
+  </div>
+</header>
+<footer id="help">Use Absolute Draw at 25%, centred. Draw two separate lines, lifting fully between them.</footer>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const full = el('full');
+full.hidden = !document.fullscreenEnabled;
+full.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    el('help').textContent = 'Use the browser’s full-screen command, then reset.';
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
+el('reset').onclick = reset;
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'r' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) reset();
+});
+const canvas = el('paper');
+const ctx = canvas.getContext('2d');
+const colours = ['#007963', '#ce571b', '#5956ae', '#1678a3'];
+let active = null, strokes = 0, releases = 0, interrupted = 0, lines = 0;
+let startX, startY, moved;
+const instructions = el('help').textContent;
+
+function display() {
+  el('pen').textContent = active === null ? 'Pen up' : 'Drawing';
+  el('pen').dataset.down = String(active !== null);
+  el('strokes').textContent = strokes;
+  el('releases').textContent = releases;
+  el('breaks').textContent = interrupted;
+  el('breaks').classList.toggle('warn', interrupted > 0);
+  el('help').textContent = interrupted ? 'A stroke was interrupted. Reset and try again with this window in front.'
+    : lines === 2 && releases === 2 && active === null ? 'Two lines released. Check that the colours are separate with no connecting line.'
+    : releases > lines ? 'A tap registered. Use Reset and move the pointer during each stroke.'
+    : instructions;
+}
+
+function finish(cancelled) {
+  if (active === null) return;
+  const id = active;
+  active = null;
+  if (cancelled) interrupted++;
+  else {
+    releases++;
+    if (moved) lines++;
+  }
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  display();
+}
+
+function reset() {
+  finish(true);
+  strokes = releases = interrupted = lines = 0;
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  display();
+}
+
+function resize() {
+  finish(true);
+  const scale = window.devicePixelRatio || 1;
+  const copy = document.createElement('canvas');
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  copy.getContext('2d').drawImage(canvas, 0, 0);
+  canvas.width = Math.round(innerWidth * scale);
+  canvas.height = Math.round(innerHeight * scale);
+  ctx.drawImage(copy, 0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  el('guide').firstElementChild.textContent = document.fullscreenElement ? '25% area' : '25% of window · Use full screen to align';
+}
+canvas.onpointerdown = event => {
+  if (event.button !== 0 || active !== null) return;
+  canvas.setPointerCapture(event.pointerId);
+  active = event.pointerId;
+  startX = event.clientX;
+  startY = event.clientY;
+  moved = false;
+  ctx.strokeStyle = colours[strokes++ % colours.length];
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.lineTo(startX + 0.01, startY);
+  ctx.stroke();
+  display();
+};
+canvas.onpointermove = event => {
+  if (event.pointerId !== active) return;
+  if (!(event.buttons & 1)) return finish(true);
+  const {clientX: x, clientY: y} = event;
+  moved ||= Math.hypot(x - startX, y - startY) >= 4;
+  ctx.lineTo(x, y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+};
+canvas.onpointerup = event => {
+  if (event.pointerId === active) finish(false);
+};
+canvas.onpointercancel = canvas.onlostpointercapture = event => {
+  if (event.pointerId === active) finish(true);
+};
+addEventListener('blur', () => finish(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) finish(true); });
+addEventListener('resize', resize);
+resize();
+</script>
+</body>
+</html>

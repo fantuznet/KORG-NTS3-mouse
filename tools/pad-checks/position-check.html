@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Absolute position · NTS-3 Mouse</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #f3f9f7; background: #132634; font: 16px/1.4 "Segoe UI",system-ui,sans-serif; overflow: hidden; user-select: none }
+header, .tools, .stats, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px }
+header, footer { position: fixed; z-index: 2; left: 0; right: 0; justify-content: space-between; padding: 14px 2.5vw }
+header { top: 0; color: white; background: #132634; border-bottom: 1px solid #34505d }
+h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.02em }
+small { color: #70e5c1; font: 600 14px ui-monospace,monospace; margin-right: 8px }
+.stats { font-size: 14px; color: #cadae1; font-variant-numeric: tabular-nums }
+b { margin-left: 4px; font-size: 17px; color: #70e5c1 }
+.tools { gap: 8px }
+button, a { color: inherit; font-family: inherit; font-weight: 600; cursor: pointer }
+button { padding: 8px 13px; background: #223c4c; border: 1px solid #527080; border-radius: 6px; font-size: 14px }
+button:hover { border-color: #70e5c1 }
+a { margin-right: 10px; color: #ddf3ec; font-size: 14px; text-underline-offset: 4px }
+:focus-visible { outline: 3px solid #ffb365; outline-offset: 2px }
+footer { bottom: 0; pointer-events: none; font-size: 14px; justify-content: center; text-align: center }
+canvas, #field { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+canvas { cursor: crosshair; background: radial-gradient(#bad3ca 1px,transparent 1.3px) center/23px 23px }
+@media(max-width:950px) {
+  header { padding: 9px 14px; gap: 9px }
+  .stats { order: 3; width: 100%; justify-content: center; gap: 5px 14px }
+  footer { font-size: 13px; padding: 10px }
+}
+@media(max-width:580px) {
+  h1 { font-size: 16px }
+  .tools, header { justify-content: center }
+  b { font-size: 14px }
+  button { padding: 5px 9px }
+  .stats { font-size: 12px }
+}
+#field { background-image: linear-gradient(#d2fff509 1px,transparent 1px),linear-gradient(90deg,#d2fff509 1px,transparent 1px); background-size: 5vmin 5vmin }
+.target { position: absolute; width: 18vmin; aspect-ratio: 1; border: 2px dashed #709a9c; border-radius: 50%; background: #193644; transform: translate(-50%,-50%); display: grid; place-content: center; text-align: center; font-size: clamp(11px,1.85vmin,20px) }
+.target span { font-variant-numeric: tabular-nums; color: #c7dadd; font-size: .85em }
+.target.hit { background: #124841; border: 3px solid #70e5c1 }
+.target.hit span { color: #a7ffe6 }
+.trail { position: absolute; width: 8px; height: 8px; background: #ffb365; border-radius: 50%; opacity: .65; pointer-events: none; transform: translate(-50%,-50%) }
+#start { position: fixed; bottom: 8%; left: 50%; transform: translateX(-50%); padding: 10px 24px; color: #132634; background: #70e5c1 }
+#clicks.warn { color: #ffb365 }
+footer { color: #c8dce3 }
+@media(max-width:580px), (max-height:620px) {
+  #field { top: 14%; bottom: 8%; height: auto }
+  .target { width: 19vmin }
+  #start { bottom: 10% }
+  #size { display: none }
+  footer { font-size: 12px }
+}
+@media(max-width:480px) {
+  .target { width: 23vmin }
+  .target span { font-size: 10px }
+}
+</style>
+</head>
+<body>
+<main id="field" aria-label="Five position targets"></main>
+<button id="start">Start check</button>
+<header>
+  <h1><small>FX2</small>Absolute position</h1>
+  <div class="stats"><span id="size"></span>
+    <span>Pointer <b id="pos">—</b></span>
+    <span>Targets <b id="hits">0 / 5</b></span>
+    <span>Clicks <b id="clicks">0</b></span></div>
+  <div class="tools">
+    <a href="index.html">← All checks</a>
+    <button id="full" hidden>Full screen</button>
+    <button id="reset" title="Reset (R)">Reset</button>
+  </div>
+</header>
+<footer id="help">Select Absolute mouse with smoothing and FX DEPTH off. Use full screen on your main display, then start.</footer>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const full = el('full');
+full.hidden = !document.fullscreenEnabled;
+full.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    el('help').textContent = 'Use the browser’s full-screen command, then reset.';
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
+el('reset').onclick = reset;
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'r' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) reset();
+});
+const field = el('field');
+const instructions = el('help').textContent;
+const targets = [[50, 50, 'Centre'], [25, 50, 'Left'], [75, 50, 'Right'], [50, 25, 'Upper'], [50, 75, 'Lower']]
+  .map(([x, y, label], i) => {
+    const ring = document.createElement('div');
+    ring.className = 'target';
+    ring.style.left = x + '%';
+    ring.style.top = y + '%';
+    const detail = document.createElement('span');
+    ring.append((i + 1) + ' · ' + label, detail);
+    field.append(ring);
+    return {ring, detail};
+  });
+
+let running = false, hits = 0, clicks = 0, last = 0;
+const trail = [];
+
+function reset() {
+  running = false;
+  el('start').hidden = false;
+  hits = clicks = last = 0;
+  el('hits').textContent = '0 / 5';
+  el('clicks').textContent = '0';
+  el('clicks').classList.remove('warn');
+  el('pos').textContent = '—';
+  el('size').textContent = (document.fullscreenElement ? 'Full screen ' : 'Window ') + innerWidth + ' × ' + innerHeight;
+  el('help').textContent = instructions;
+  while (trail.length) trail.pop().remove();
+  for (const t of targets) {
+    t.best = Infinity;
+    t.ring.classList.remove('hit');
+    t.detail.textContent = 'Waiting';
+  }
+}
+el('start').onclick = () => {
+  running = true;
+  el('start').hidden = true;
+  // Measure the same circles the user sees, in CSS pixels. No toolbar offsets.
+  for (const t of targets) {
+    const box = t.ring.getBoundingClientRect();
+    t.radius = box.width / 2;
+    t.x = box.left + t.radius;
+    t.y = box.top + t.radius;
+  }
+  el('help').textContent = 'Touch each target with a full lift between touches. Leave the regular mouse still.';
+};
+field.onpointerdown = event => {
+  if (!running || event.pointerType !== 'mouse') return;
+  el('clicks').textContent = ++clicks;
+  el('clicks').classList.add('warn');
+  el('help').textContent = 'Mouse press detected. Check that FX DEPTH is off, then reset.';
+};
+field.oncontextmenu = event => event.preventDefault();
+field.onpointermove = event => {
+  if (!running || event.pointerType !== 'mouse') return;
+  const {clientX: x, clientY: y} = event;
+  const coords = Math.round(x) + ', ' + Math.round(y);
+  el('pos').textContent = coords;
+  if (event.timeStamp - last >= 20) {
+    last = event.timeStamp;
+    const dot = trail.length < 240 ? document.createElement('i') : trail.shift();
+    dot.className = 'trail';
+    dot.style.left = x + 'px';
+    dot.style.top = (y - field.offsetTop) + 'px';
+    field.append(dot);
+    trail.push(dot);
+  }
+  for (const t of targets) {
+    const distance = Math.hypot(x - t.x, y - t.y);
+    if (distance > t.radius || distance >= t.best) continue;
+    if (t.best === Infinity) {
+      t.ring.classList.add('hit');
+      el('hits').textContent = ++hits + ' / 5';
+    }
+    t.best = distance;
+    t.detail.textContent = 'Hit ' + coords;
+  }
+  if (hits === 5 && clicks === 0) {
+    el('help').textContent = 'All targets reached. Lift and check that the pointer stays put.';
+  }
+};
+addEventListener('resize', reset);
+document.addEventListener('fullscreenchange', reset);
+reset();
+</script>
+</body>
+</html>

@@ -11,6 +11,9 @@ documents these controls. [Windows 11 hardware tests](#windows-11-hardware-resul
 confirmed all four Pad + FX shortcuts, absolute pointing, drawing and MIDI
 forwarding. Test the strip in preview before enabling clicks.
 
+**[Open the interactive pad checks](https://fantuznet.github.io/KORG-NTS3-mouse/)**
+· [Download the offline ZIP](https://fantuznet.github.io/KORG-NTS3-mouse/nts3-pad-checks.zip)
+
 ## Try it
 
 1. Launch the app. Drag on the simulated pad or tap the strip to watch the
@@ -423,6 +426,32 @@ reported depth. Some taps produced no distinct burst. The
 also documents a separate FX DEPTH touch signal via NRPN 0:1. NRPN is off
 by default and the mapper currently uses ordinary CC messages. If the
 check cannot confirm individual taps, use **Off** for movement only.
+
+## Interactive checks
+
+Open a page on the primary display before enabling desktop control. Use
+full screen at 100% zoom for the position targets and the 25% drawing
+guide. Try the pages with an ordinary mouse first. When testing the kit,
+leave that mouse still after starting. Stop output in the adapter before
+changing pages. Esc in the browser may only exit full screen.
+
+| Layout | What to try |
+| --- | --- |
+| [FX1 · Relative](https://fantuznet.github.io/KORG-NTS3-mouse/relative-check.html) | Turn FX DEPTH off. Start in the centre. Swipe, lift, wait half a second, then swipe again. A dashed gap marks a pause. Look for unexpected jumps. |
+| [FX2 · Absolute](https://fantuznet.github.io/KORG-NTS3-mouse/position-check.html) | Turn off smoothing and FX DEPTH. Start the check. Aim for each circle and lift between touches. Look for five hits and zero clicks. |
+| [FX3 · Drawing](https://fantuznet.github.io/KORG-NTS3-mouse/draw-check.html) | Centre a 25% × 25% area in Absolute Draw. Draw two lines with a full lift between them. Look for separate colours, two releases and zero interruptions. |
+| [FX4 · MIDI](https://fantuznet.github.io/KORG-NTS3-mouse/midi-check.html) | Try **Demo** without hardware. For the default channel 1 mapping, choose a dedicated virtual input in the browser, select its output in the app, then start forwarding. Compare the mapped counts and check Touch returns to Up. |
+
+Pointer checks observe events in the test area. A browser cannot tell
+which mouse moved, prove a physical lift, or see clicks outside the page.
+Relative distances are in CSS pixels and depend on OS settings and browser
+event delivery. Only **Choose MIDI input** requests Web MIDI access.
+Use a compatible browser over HTTPS for live input. Choosing the kit
+directly measures the source, not the forwarded output.
+
+Results stay in the tab. To run offline, extract the ZIP and open
+`index.html`, or open it in [tools/pad-checks](https://github.com/fantuznet/KORG-NTS3-mouse/tree/main/tools/pad-checks)
+in a local checkout. The pointer checks and MIDI demo work without a server.
 
 ## Windows 11 hardware results
 

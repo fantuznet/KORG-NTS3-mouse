@@ -1,0 +1,71 @@
+name: Pad checks
+
+on:
+  pull_request:
+    paths:
+      - tools/pad-checks/**
+      - tests/pad-checks.html
+      - tests/fixtures/windows-v012/fx4-received.csv
+      - .github/workflows/pages.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/pad-checks/**
+      - tests/pad-checks.html
+      - tests/fixtures/windows-v012/fx4-received.csv
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pad-checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  browser:
+    name: Browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise all four pages with synthetic input and the FX4 receiver trace
+        run: |
+          python3 -m http.server 8123 --bind 127.0.0.1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          url=http://127.0.0.1:8123/tests/pad-checks.html
+          curl --retry 5 --retry-connrefused --fail --silent --show-error "$url" >/dev/null
+          google-chrome --headless --no-first-run --user-data-dir="$RUNNER_TEMP/pad-browser" \
+            --virtual-time-budget=15000 --dump-dom "$url" > "$RUNNER_TEMP/result.html"
+          grep -F '<pre id="result">' "$RUNNER_TEMP/result.html"
+          grep -Fq '<pre id="result">All four checks passed</pre>' "$RUNNER_TEMP/result.html"
+      - name: Package only the standalone checks and licence
+        run: |
+          mkdir site
+          cp tools/pad-checks/{index,relative-check,position-check,draw-check,midi-check}.html site/
+          zip -j site/nts3-pad-checks.zip site/*.html LICENSE
+          unzip -t site/nts3-pad-checks.zip
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish pad checks
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
