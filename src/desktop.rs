@@ -164,7 +164,7 @@ mod tests {
     use super::*;
     use crate::input::Output;
     use crate::pad::{Config, StripMode};
-    use crate::reliability::replay_contacts;
+    use crate::reliability::{capture_rows, replay_contacts, replay_contacts_with_shift};
     use enigo::{Axis, InputError, InputResult};
 
     struct Fake<'a> {
@@ -405,32 +405,143 @@ mod tests {
         }
     }
 
-    #[test]
-    fn windows_v012_draw_lifts_between_the_two_canvas_strokes() {
-        let csv = include_str!("../tests/fixtures/windows-v012/draw.csv");
-        let cfg = Config {
+    const FX3_WEB: &str = include_str!("../tests/fixtures/windows-v012/fx3-web.csv");
+
+    fn absolute_draw() -> Config {
+        Config {
             mode: Mode::Absolute,
             draw: true,
             ..Config::default()
+        }
+    }
+
+    // A new contact must position the pointer before pressing. A normal
+    // stroke has no button transitions between that press and the lift.
+    fn draw_path(stroke: &[Action]) -> Vec<[i32; 2]> {
+        let [start, Action::LeftDown, path @ .., Action::LeftUp] = stroke else {
+            panic!("Expected one complete stroke");
         };
+        assert!(!path.is_empty());
         let mut pixels = Pixels::default();
         pixels.area.set_size([25; 2]);
+        std::iter::once(start)
+            .chain(path)
+            .map(|&action| {
+                let Action::Move(Mode::Absolute, xy) = action else {
+                    panic!("Unexpected action {action:?}");
+                };
+                let [x, y] = pixels.map(Mode::Absolute, xy, [1920, 1080]);
+                assert!((720..=1199).contains(&x) && (405..=674).contains(&y));
+                [x, y]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn windows_v012_draw_lifts_between_the_two_canvas_strokes() {
+        let csv = include_str!("../tests/fixtures/windows-v012/draw.csv");
         for frame_ms in [1, 16] {
-            let strokes = replay_contacts(csv, cfg, frame_ms);
+            let strokes = replay_contacts(csv, absolute_draw(), frame_ms);
             assert_eq!(strokes.len(), 2);
             for stroke in strokes {
-                // Reposition before pressing so the gap stays blank.
-                let [start, Action::LeftDown, path @ .., Action::LeftUp] = stroke.as_slice() else {
-                    panic!("Expected one complete stroke");
-                };
-                assert!(!path.is_empty());
-                for &action in std::iter::once(start).chain(path) {
-                    let Action::Move(Mode::Absolute, xy) = action else {
-                        panic!("Unexpected action {action:?}");
-                    };
-                    let [x, y] = pixels.map(Mode::Absolute, xy, [1920, 1080]);
-                    assert!((720..=1199).contains(&x) && (405..=674).contains(&y));
+                draw_path(&stroke);
+            }
+        }
+    }
+
+    #[test]
+    fn windows_v012_fx3_web_six_contacts_stay_in_the_centred_drawing_area() {
+        // No keyboard input in the capture. Each contact alone draws one line.
+        let endpoints = [
+            ([839, 463], [1065, 487]),
+            ([720, 558], [1083, 552]),
+            ([757, 475], [1008, 458]),
+            ([743, 550], [1079, 544]),
+            ([720, 609], [1071, 600]),
+            ([769, 651], [818, 446]),
+        ];
+        let rows = capture_rows(FX3_WEB).collect::<Vec<_>>();
+        assert_eq!(rows.len(), 3033);
+        let touches: Vec<_> = rows
+            .iter()
+            .filter(|(_, bytes)| bytes[1] == 102)
+            .map(|(ms, _)| *ms)
+            .collect();
+        assert_eq!(
+            touches,
+            [
+                0, 1728, 2145, 3811, 14_808, 15_454, 16_079, 16_766, 18_182, 18_890, 72_001, 84_726
+            ]
+        );
+        for ms in [1, 8, 16, 33] {
+            let contacts = replay_contacts(FX3_WEB, absolute_draw(), ms);
+            assert_eq!(contacts.len(), endpoints.len());
+            for (contact, (start, end)) in contacts.iter().zip(endpoints) {
+                let path = draw_path(contact);
+                assert_eq!(path.first(), Some(&start), "touch at {ms} ms polls");
+                assert_eq!(path.last(), Some(&end), "lift at {ms} ms polls");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_v012_fx3_web_three_shift_holds_split_one_touch_into_four_strokes() {
+        // The operator confirmed three Shift holds. Simulate their timing
+        // on three moving parts of the last contact (72,001 to 84,726 ms).
+        let shift = [73_011..74_011, 76_511..77_511, 81_011..82_011];
+        for ms in [1, 8, 16, 33] {
+            let plain = replay_contacts(FX3_WEB, absolute_draw(), ms);
+            let shifted = replay_contacts_with_shift(FX3_WEB, absolute_draw(), ms, &shift);
+            assert_eq!(shifted.len(), 6);
+            assert_eq!(shifted[..5], plain[..5]);
+            let path = draw_path(&plain[5]);
+            let mut points = plain[5]
+                .iter()
+                .filter(|a| matches!(a, Action::Move(..)))
+                .zip(&path);
+            let mut pointer = None;
+            let mut down = false;
+            let mut transitions = Vec::new();
+            for action in &shifted[5] {
+                match *action {
+                    Action::Move(Mode::Absolute, _) => {
+                        // Lifting the pen must leave the whole trajectory intact.
+                        let (expected, &pixel) = points.next().expect("extra movement");
+                        assert_eq!(action, expected);
+                        pointer = Some(pixel);
+                    }
+                    Action::LeftDown | Action::LeftUp => {
+                        assert_eq!(
+                            *action,
+                            if down {
+                                Action::LeftUp
+                            } else {
+                                Action::LeftDown
+                            }
+                        );
+                        down = !down;
+                        transitions.push(pointer.expect("move before button"));
+                    }
+                    _ => panic!("Unexpected action {action:?}"),
                 }
+            }
+            assert!(points.next().is_none(), "missing movement");
+            assert!(!down);
+            assert_eq!(transitions.len(), 8);
+            assert_eq!(transitions[0], path[0]);
+            assert_eq!(transitions[7], *path.last().unwrap());
+            // All four segments must contain actual movement.
+            for [start, end] in transitions.as_chunks::<2>().0 {
+                assert_ne!(start, end, "empty stroke at {ms} ms polls");
+            }
+            // Avoid exact Shift coordinates because the poll can land on
+            // either side of an XY update. All three gaps cross over 100 px.
+            let (gaps, _) = transitions[1..7].as_chunks::<2>();
+            for (gap, direction) in gaps.iter().zip([1, -1, 1]) {
+                assert!(
+                    (gap[1][0] - gap[0][0]) * direction > 100,
+                    "{gap:?} at {ms} ms"
+                );
             }
         }
     }

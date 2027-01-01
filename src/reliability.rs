@@ -221,15 +221,34 @@ fn replay(csv: &str, redraw_every: usize) -> Rig {
 // Keep a single mapper across lifts. Advance a virtual clock so pairing and
 // pen timeouts also run during gaps, without sleeping or opening a device.
 pub(crate) fn replay_contacts(csv: &str, cfg: Config, frame_ms: u64) -> Vec<Vec<Action>> {
+    replay_contacts_with_shift(csv, cfg, frame_ms, &[])
+}
+
+// Keyboard state is sampled when the app polls, separately from the MIDI
+// queue. Shift intervals use the CSV clock, starting at zero.
+pub(crate) fn replay_contacts_with_shift(
+    csv: &str,
+    cfg: Config,
+    frame_ms: u64,
+    shift: &[std::ops::Range<u64>],
+) -> Vec<Vec<Action>> {
     assert!(frame_ms > 0);
     let mut rig = Rig::new(cfg);
+    let poll = |rig: &mut Rig, ms: u64| {
+        let held = shift.iter().any(|window| window.contains(&(ms - 1)));
+        rig.session.pen_lift = pen::Lift::from_keys(held, false);
+        rig.poll(ms).unwrap();
+        if held {
+            assert!(!rig.session.pad.drawing, "pen down during Shift at {ms} ms");
+        }
+    };
     let mut contacts = Vec::new();
     let mut next_poll = frame_ms;
     let mut landed = Some(rig.session.pointer);
     for (elapsed, raw) in capture_rows(csv) {
         let ms = elapsed + 1; // Session excludes events at or before activation.
         while next_poll < ms {
-            rig.poll(next_poll).unwrap();
+            poll(&mut rig, next_poll);
             if let Some(point) = landed {
                 assert_eq!(rig.session.pointer, point);
                 assert!(rig.sink.0.is_empty());
@@ -242,13 +261,13 @@ pub(crate) fn replay_contacts(csv: &str, cfg: Config, frame_ms: u64) -> Vec<Vec<
         } else if raw[1..] == [cfg.touch(), 0] {
             assert!(landed.is_none());
             assert!(!rig.session.pad.interrupted);
-            rig.poll(ms).unwrap();
+            poll(&mut rig, ms);
             assert!(rig.session.preview_ready() && !rig.session.pad.drawing);
             contacts.push(std::mem::take(&mut rig.sink.0));
             landed = Some(rig.session.pointer);
         }
     }
-    rig.poll(next_poll + 250).unwrap();
+    poll(&mut rig, next_poll + 250);
     assert_eq!(landed, Some(rig.session.pointer));
     assert!(rig.sink.0.is_empty());
     assert_eq!(rig.session.clicks, [0; 2]);
