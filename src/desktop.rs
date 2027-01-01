@@ -339,33 +339,69 @@ mod tests {
         assert_eq!(p.map(Mode::Absolute, [1., 0.], [1920, 1080]), [1919, 0]);
     }
 
-    #[test]
-    fn windows_v012_absolute_reaches_each_observed_target_without_clicks() {
-        let csv = include_str!("../tests/fixtures/windows-v012/absolute.csv");
+    fn absolute_paths(csv: &str, frame_ms: u64) -> Vec<Vec<[i32; 2]>> {
         let cfg = Config {
             mode: Mode::Absolute,
             strip: StripMode::Off,
             ..Config::default()
         };
+        let mut pixels = Pixels::default();
+        let mut paths = Vec::new();
+        for moves in replay_contacts(csv, cfg, frame_ms) {
+            let mut path = Vec::new();
+            for action in moves {
+                let Action::Move(Mode::Absolute, xy) = action else {
+                    panic!("Unexpected action {action:?}");
+                };
+                path.push(pixels.map(Mode::Absolute, xy, [1920, 1080]));
+            }
+            paths.push(path);
+        }
+        paths
+    }
+
+    #[test]
+    fn windows_v012_absolute_reaches_each_observed_target_without_clicks() {
+        let csv = include_str!("../tests/fixtures/windows-v012/absolute.csv");
         // Closest passes recorded by the browser, in physical contact order.
         let hits = [[958, 539], [930, 308], [1404, 533], [474, 536], [924, 832]];
         for frame_ms in [1, 16] {
-            let contacts = replay_contacts(csv, cfg, frame_ms);
+            let contacts = absolute_paths(csv, frame_ms);
             assert_eq!(contacts.len(), hits.len());
-            let mut pixels = Pixels::default();
-            let mut last = None;
-            for (moves, hit) in contacts.iter().zip(hits) {
-                let mut reached = false;
-                for &action in moves {
-                    let Action::Move(Mode::Absolute, xy) = action else {
-                        panic!("Unexpected action {action:?}");
-                    };
-                    last = Some(pixels.map(Mode::Absolute, xy, [1920, 1080]));
-                    reached |= last == Some(hit);
-                }
-                assert!(reached, "missed {hit:?} with {frame_ms} ms polls");
+            for (path, hit) in contacts.iter().zip(hits) {
+                assert!(
+                    path.contains(&hit),
+                    "missed {hit:?} with {frame_ms} ms polls"
+                );
             }
-            assert_eq!(last, Some([956, 882]));
+            assert_eq!(contacts.last().unwrap().last(), Some(&[956, 882]));
+        }
+    }
+
+    #[test]
+    fn windows_v012_fx2_web_matches_closest_passes_and_lift_positions() {
+        let csv = include_str!("../tests/fixtures/windows-v012/fx2-web.csv");
+        // Target centre, first mapped point, Chrome's closest pass, lift point.
+        // Chrome also showed the final pointer separately from the lower hit.
+        let targets = [
+            ([960, 540], [958, 461], [958, 543], [995, 522]),
+            ([1440, 540], [1764, 544], [1441, 510], [1441, 508]),
+            ([960, 270], [1093, 181], [961, 261], [935, 252]),
+            ([480, 540], [97, 541], [485, 541], [480, 561]),
+            ([960, 810], [958, 885], [960, 799], [960, 751]),
+        ];
+        for ms in [1, 8, 16, 33] {
+            let contacts = absolute_paths(csv, ms);
+            assert_eq!(contacts.len(), targets.len());
+            for (path, ([cx, cy], start, hit, end)) in contacts.iter().zip(targets) {
+                assert_eq!(path.first(), Some(&start), "touch at {cx},{cy} at {ms} ms");
+                // The page keeps the first closest point, even as the finger moves on.
+                let closest = path
+                    .iter()
+                    .min_by_key(|&&[x, y]| (x - cx).pow(2) + (y - cy).pow(2));
+                assert_eq!(closest, Some(&hit), "target {cx},{cy} at {ms} ms");
+                assert_eq!(path.last(), Some(&end), "lift at {cx},{cy} at {ms} ms");
+            }
         }
     }
 
