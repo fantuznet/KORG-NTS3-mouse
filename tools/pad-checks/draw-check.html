@@ -73,6 +73,7 @@ full.onclick = async () => {
 };
 document.addEventListener('fullscreenchange', () => {
   full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+  redraw();
 });
 el('reset').onclick = reset;
 addEventListener('keydown', event => {
@@ -81,14 +82,18 @@ addEventListener('keydown', event => {
 const canvas = el('paper');
 const ctx = canvas.getContext('2d');
 const colours = ['#007963', '#ce571b', '#5956ae', '#1678a3'];
-let active = null, strokes = 0, releases = 0, interrupted = 0, lines = 0;
+// Keep each pen-down path in viewport fractions. A resized or restored canvas
+// can have an empty bitmap even though the page still has its counters.
+const strokes = [];
+let width = 0, height = 0;
+let active = null, releases = 0, interrupted = 0, lines = 0;
 let startX, startY, moved;
 const instructions = el('help').textContent;
 
 function display() {
   el('pen').textContent = active === null ? 'Pen up' : 'Drawing';
   el('pen').dataset.down = String(active !== null);
-  el('strokes').textContent = strokes;
+  el('strokes').textContent = strokes.length;
   el('releases').textContent = releases;
   el('breaks').textContent = interrupted;
   el('breaks').classList.toggle('warn', interrupted > 0);
@@ -113,38 +118,60 @@ function finish(cancelled) {
 
 function reset() {
   finish(true);
-  strokes = releases = interrupted = lines = 0;
-  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  strokes.length = releases = interrupted = lines = 0;
+  redraw();
   display();
 }
 
-function resize() {
-  finish(true);
+function paint({colour, points}, start = 0) {
+  ctx.strokeStyle = colour;
+  ctx.beginPath();
+  const x = points[start].x * width, y = points[start].y * height;
+  ctx.moveTo(x, y);
+  if (points.length === 1) ctx.lineTo(x + 0.01, y); // Round dot for a tap.
+  for (let i = start + 1; i < points.length; i++) {
+    ctx.lineTo(points[i].x * width, points[i].y * height);
+  }
+  ctx.stroke();
+}
+
+function addPoint(x, y) {
+  const stroke = strokes[strokes.length - 1];
+  const points = stroke.points;
+  const last = points[points.length - 1];
+  const point = {x: x / width, y: y / height};
+  if (last && last.x === point.x && last.y === point.y) return;
+  points.push(point);
+  // Paint only the new segment while drawing, even on a long stroke.
+  paint(stroke, Math.max(0, points.length - 2));
+}
+
+function redraw() {
+  if (width !== innerWidth || height !== innerHeight) finish(true);
+  width = innerWidth;
+  height = innerHeight;
+  if (!width || !height) return;
   const scale = window.devicePixelRatio || 1;
-  const copy = document.createElement('canvas');
-  copy.width = canvas.width;
-  copy.height = canvas.height;
-  copy.getContext('2d').drawImage(canvas, 0, 0);
-  canvas.width = Math.round(innerWidth * scale);
-  canvas.height = Math.round(innerHeight * scale);
-  ctx.drawImage(copy, 0, 0, canvas.width, canvas.height);
-  ctx.scale(scale, scale);
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+  ctx.clearRect(0, 0, width, height);
   ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (const stroke of strokes) paint(stroke);
   el('guide').firstElementChild.textContent = document.fullscreenElement ? '25% area' : '25% of window · Use full screen to align';
 }
 canvas.onpointerdown = event => {
-  if (event.button !== 0 || active !== null) return;
+  if (event.button !== 0 || active !== null || !width || !height) return;
   canvas.setPointerCapture(event.pointerId);
   active = event.pointerId;
   startX = event.clientX;
   startY = event.clientY;
   moved = false;
-  ctx.strokeStyle = colours[strokes++ % colours.length];
-  ctx.beginPath();
-  ctx.moveTo(startX, startY);
-  ctx.lineTo(startX + 0.01, startY);
-  ctx.stroke();
+  strokes.push({colour: colours[strokes.length % colours.length], points: []});
+  addPoint(startX, startY);
   display();
 };
 canvas.onpointermove = event => {
@@ -152,10 +179,7 @@ canvas.onpointermove = event => {
   if (!(event.buttons & 1)) return finish(true);
   const {clientX: x, clientY: y} = event;
   moved ||= Math.hypot(x - startX, y - startY) >= 4;
-  ctx.lineTo(x, y);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x, y);
+  addPoint(x, y);
 };
 canvas.onpointerup = event => {
   if (event.pointerId === active) finish(false);
@@ -164,9 +188,16 @@ canvas.onpointercancel = canvas.onlostpointercapture = event => {
   if (event.pointerId === active) finish(true);
 };
 addEventListener('blur', () => finish(true));
-document.addEventListener('visibilitychange', () => { if (document.hidden) finish(true); });
-addEventListener('resize', resize);
-resize();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) finish(true);
+  else redraw();
+});
+canvas.addEventListener('contextlost', () => finish(true));
+canvas.addEventListener('contextrestored', redraw);
+addEventListener('resize', redraw);
+addEventListener('focus', redraw);
+addEventListener('pageshow', redraw);
+redraw();
 </script>
 </body>
 </html>

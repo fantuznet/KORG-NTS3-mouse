@@ -48,26 +48,92 @@ async function check() {
   count('hits', '0 / 5');
   count('clicks', 0);
 
-  await openCheck('draw-check');
+  const draw = await openCheck('draw-check');
   const paper = el('paper');
   // Synthetic events have no active OS pointer to capture.
   paper.setPointerCapture = () => {};
+  // Sample the rendered bitmap at positions relative to the original viewport.
+  // Counters alone can stay green even when every mark has vanished.
+  const pixel = (x, y) => paper.getContext('2d').getImageData(
+    Math.floor(x * paper.width / 1200), Math.floor(y * paper.height / 820), 1, 1
+  ).data;
+  function checkLines(stage) {
+    count('strokes', 2);
+    count('releases', 2);
+    count('breaks', 0);
+    count('pen', 'Pen up');
+    expect(pixel(600, 375).join() === '0,121,99,255', stage + ': green line');
+    expect(pixel(600, 445).join() === '206,87,27,255', stage + ': orange line');
+    expect(pixel(600, 410)[3] === 0, stage + ': gap between strokes');
+  }
+  function sizePaper(width, height) {
+    frame.width = width;
+    frame.height = height;
+    // Force layout before the event, even in a background test frame.
+    expect(draw.innerWidth === width && draw.innerHeight === height, 'Frame size');
+    draw.dispatchEvent(new Event('resize'));
+  }
   for (const y of [375,445]) {
     pointer(paper, 'down', 500, y, 1);
     pointer(paper, 'move', 700, y, 1);
     pointer(paper, 'up', 700, y);
   }
-  count('strokes', 2);
-  count('releases', 2);
-  count('breaks', 0);
-  count('pen', 'Pen up');
+  checkLines('Initial drawing');
+  sizePaper(960, 615);
+  checkLines('Smaller window');
+  sizePaper(1, 1);
+  sizePaper(1200, 820);
+  checkLines('Restored window');
+  // Discard only the backing pixels to exercise each recovery path separately.
+  const recoveries = [[draw, 'focus'], [draw, 'pageshow'],
+    [paper, 'contextrestored'], [draw.document, 'fullscreenchange']];
+  if (!draw.document.hidden) recoveries.push([draw.document, 'visibilitychange']);
+  for (const [target, event] of recoveries) {
+    paper.width = paper.width;
+    expect(pixel(600, 375)[3] === 0, 'Test must start with an empty bitmap');
+    target.dispatchEvent(new Event(event));
+    checkLines(event);
+  }
   pointer(paper, 'down', 500, 470, 1);
   pointer(paper, 'cancel', 500, 470);
   paper.dispatchEvent(new PointerEvent('lostpointercapture', {pointerId: 1}));
   count('breaks', 1);
   count('releases', 2);
+  // A resize mid-stroke keeps the partial line and interrupts it exactly once.
+  pointer(paper, 'down', 500, 490, 1);
+  pointer(paper, 'move', 700, 490, 1);
+  sizePaper(960, 615);
+  pointer(paper, 'up', 700, 490);
+  sizePaper(1200, 820);
+  count('pen', 'Pen up');
+  count('strokes', 4);
+  count('breaks', 2);
+  count('releases', 2);
+  expect(pixel(500, 470)[3] > 0 && pixel(600, 490)[3] > 0, 'Interrupted marks retained');
   el('reset').click();
+  sizePaper(960, 615);
+  sizePaper(1200, 820);
+  draw.dispatchEvent(new Event('focus'));
   count('strokes', 0);
+  count('releases', 0);
+  count('breaks', 0);
+  expect(pixel(600, 375)[3] === 0 && pixel(600, 445)[3] === 0, 'Reset clears saved ink');
+  // Simulate the release and new press the adapter sends around a Shift gap.
+  pointer(paper, 'down', 500, 410, 1);
+  pointer(paper, 'move', 550, 410, 1);
+  pointer(paper, 'up', 550, 410);
+  pointer(paper, 'move', 650, 410);
+  pointer(paper, 'down', 650, 410, 1);
+  pointer(paper, 'move', 700, 410, 1);
+  paper.dispatchEvent(new Event('contextlost'));
+  paper.width = paper.width;
+  paper.dispatchEvent(new Event('contextrestored'));
+  pointer(paper, 'up', 700, 410);
+  count('pen', 'Pen up');
+  count('releases', 1);
+  count('breaks', 1);
+  expect(pixel(525, 410)[3] > 0 && pixel(675, 410)[3] > 0 && pixel(600, 410)[3] === 0,
+    'Context recovery preserves both segments and the Shift gap');
 
   // Replay independent recordings through the real page. Never request device access.
   const midi = await openCheck('midi-check');
