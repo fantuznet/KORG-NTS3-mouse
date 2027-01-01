@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Relative movement · NTS-3 Mouse</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #132634; background: #f2f7f4; font: 16px/1.4 "Segoe UI",system-ui,sans-serif; overflow: hidden; user-select: none }
+header, .tools, .stats, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px }
+header, footer { position: fixed; z-index: 2; left: 0; right: 0; justify-content: space-between; padding: 14px 2.5vw }
+header { top: 0; color: white; background: #132634; border-bottom: 1px solid #34505d }
+h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.02em }
+small { color: #70e5c1; font: 600 14px ui-monospace,monospace; margin-right: 8px }
+.stats { font-size: 14px; color: #cadae1; font-variant-numeric: tabular-nums }
+b { margin-left: 4px; font-size: 17px; color: #70e5c1 }
+.tools { gap: 8px }
+button, a { color: inherit; font-family: inherit; font-weight: 600; cursor: pointer }
+button { padding: 8px 13px; background: #223c4c; border: 1px solid #527080; border-radius: 6px; font-size: 14px }
+button:hover { border-color: #70e5c1 }
+a { margin-right: 10px; color: #ddf3ec; font-size: 14px; text-underline-offset: 4px }
+:focus-visible { outline: 3px solid #ffb365; outline-offset: 2px }
+footer { bottom: 0; pointer-events: none; font-size: 14px; justify-content: center; text-align: center }
+canvas, #field { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+canvas { cursor: crosshair; background: radial-gradient(#bad3ca 1px,transparent 1.3px) center/23px 23px }
+@media(max-width:950px) {
+  header { padding: 9px 14px; gap: 9px }
+  .stats { order: 3; width: 100%; justify-content: center; gap: 5px 14px }
+  footer { font-size: 13px; padding: 10px }
+}
+@media(max-width:580px) {
+  h1 { font-size: 16px }
+  .tools, header { justify-content: center }
+  b { font-size: 14px }
+  button { padding: 5px 9px }
+  .stats { font-size: 12px }
+}
+.origin { position: fixed; left: 50%; top: 50%; width: 140px; height: 140px; transform: translate(-50%,-50%); display: grid; place-items: center; border-radius: 50%; background: #70e5c120; border: 2px dashed #418979 }
+.origin.active { width: 22px; height: 22px; border: 2px solid #087567; pointer-events: none }
+#start { background: #086858; color: #fff; border-color: transparent }
+footer { background: #f2f7f4ed }
+#clicks.warn { color: #ffb365 }
+</style>
+</head>
+<body>
+<canvas id="trace" aria-label="Relative pointer trail"></canvas>
+<div class="origin" id="origin"><button id="start">Start here</button></div>
+<header>
+  <h1><small>FX1</small>Relative movement</h1>
+  <div class="stats"><span>From start <b id="delta">—</b></span>
+    <span>Largest step <b id="step">—</b></span>
+    <span>Clicks <b id="clicks">0</b></span></div>
+  <div class="tools">
+    <a href="index.html">← All checks</a>
+    <button id="full" hidden>Full screen</button>
+    <button id="reset" title="Reset (R)">Reset</button>
+  </div>
+</header>
+<footer id="help">Choose Relative mouse and turn FX DEPTH off. Use your regular mouse to start at the centre.</footer>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const full = el('full');
+full.hidden = !document.fullscreenEnabled;
+full.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    el('help').textContent = 'Use the browser’s full-screen command, then reset.';
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
+el('reset').onclick = reset;
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'r' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) reset();
+});
+const canvas = el('trace');
+const ctx = canvas.getContext('2d');
+const instructions = el('help').textContent;
+const colours = ['#007963', '#ce571b', '#5956ae', '#1678a3'];
+let start, previous, maxStep, clicks, colour;
+
+function reset() {
+  const d = devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * d);
+  canvas.height = Math.round(innerHeight * d);
+  ctx.scale(d, d);
+  start = previous = null;
+  maxStep = clicks = colour = 0;
+  el('delta').textContent = el('step').textContent = '—';
+  el('clicks').textContent = 0;
+  el('clicks').classList.remove('warn');
+  el('help').textContent = instructions;
+  el('start').hidden = false;
+  el('origin').classList.remove('active');
+}
+el('start').onclick = event => {
+  el('start').hidden = true;
+  el('origin').classList.add('active');
+  start = event.detail ? {x: event.clientX, y: event.clientY}
+                       : {x: innerWidth / 2, y: innerHeight / 2};
+  previous = {...start, time: event.timeStamp};
+  el('help').textContent = 'Make short swipes. Pause half a second between them. A new colour marks a pause. Dashes show the gap.';
+};
+canvas.onpointerdown = event => {
+  if (!start || event.pointerType !== 'mouse') return;
+  el('clicks').textContent = ++clicks;
+  el('clicks').classList.add('warn');
+};
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.onpointerleave = () => { previous = null; };
+canvas.onpointermove = event => {
+  if (!start || event.pointerType !== 'mouse') return;
+  const {clientX: x, clientY: y, timeStamp: time} = event;
+  if (previous) {
+    const gap = time - previous.time >= 500;
+    const step = Math.hypot(x - previous.x, y - previous.y);
+    maxStep = Math.max(maxStep, step);
+    if (gap) colour = (colour + 1) % colours.length;
+    ctx.lineWidth = gap ? 2 : 4;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = colours[colour];
+    ctx.setLineDash(gap ? [3, 6] : []);
+    ctx.beginPath();
+    ctx.moveTo(previous.x, previous.y);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    el('step').textContent = Math.round(maxStep) + ' px';
+  }
+  ctx.fillStyle = colours[colour];
+  ctx.beginPath();
+  ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  el('delta').textContent = Math.round(x - start.x) + ', ' + Math.round(y - start.y) + ' px';
+  previous = {x, y, time};
+};
+addEventListener('resize', reset);
+reset();
+</script>
+</body>
+</html>

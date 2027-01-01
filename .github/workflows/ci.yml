@@ -3,7 +3,20 @@ name: Desktop adapter
 on:
   push:
     branches: [main]
+    # The PR already checks edits to this workflow. Changes to app sources,
+    # release inputs or native tests still build on main for notarization.
+    paths-ignore:
+      - README.md
+      - tools/pad-checks/**
+      - tests/pad-checks.html
+      - .github/workflows/pages.yml
+      - .github/workflows/ci.yml
   pull_request:
+    paths-ignore:
+      - README.md
+      - tools/pad-checks/**
+      - tests/pad-checks.html
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:

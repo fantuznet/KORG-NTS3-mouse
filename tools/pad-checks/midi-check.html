@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>FX4 · MIDI receiver — NTS-3 Mouse</title>
+<style>
+* { box-sizing: border-box }
+:root { color-scheme: dark; --mint: #70e5c1; --orange: #ffb365; --muted: #b3c7d0; --line: #35505f }
+body { margin: 0; color: #f4fafb; background: #132634; font: 1rem/1.45 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums }
+main { width: min(1080px, 94%); margin: auto; padding: 18px 0 30px }
+header, .tools, .meters, .values, .source { display: flex; align-items: center; gap: 12px }
+header { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 14px }
+a { color: var(--mint); text-underline-offset: 4px }
+button, select { padding: 9px 15px; border-radius: 9px; background: #203947; color: inherit; border: 1px solid #507180; font: inherit; font-weight: 600; cursor: pointer }
+button:hover, select:hover { border-color: var(--mint) }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px }
+button:disabled { opacity: .6; cursor: wait }
+#choose { color: #102631; background: var(--mint); border-color: var(--mint) }
+#ports { min-width: 0; max-width: 100%; flex: 1 1 180px }
+h1 { margin: 18px 0 4px; font-size: clamp(1.9rem, 4vw, 2.6rem); letter-spacing: -.04em; line-height: 1.1 }
+p { margin: 0; color: var(--muted) }
+.tools { flex-wrap: wrap; margin: 18px 0 12px; gap: 8px }
+.source { font-size: .95rem; color: var(--muted); overflow-wrap: anywhere; margin-bottom: 14px }
+#mode { flex: none; background: #263e4b; border-radius: 6px; padding: 4px 10px }
+#mode, .label { text-transform: uppercase; font-size: .76rem; font-weight: 700; letter-spacing: .09em }
+#mode[data-state="live"], #touch[data-down="true"] { background: var(--mint); color: #112832 }
+#mode[data-state="demo"] { background: var(--orange); color: #112832 }
+.board { display: grid; grid-template-columns: minmax(0, 1fr) clamp(75px, 16%, 155px); gap: 12px }
+.panel { border-radius: 16px; border: 1px solid var(--line); background: #0c1d29; padding: 14px }
+.values { justify-content: space-between; gap: 4px; margin-bottom: 12px; font-size: .9rem; color: var(--muted) }
+.values b { color: var(--mint); font-size: 1.25rem; margin-left: .25em }
+.field { height: clamp(210px, 33vh, 390px); position: relative; border-radius: 7px; border: 1px solid #44616f }
+#pad { background: linear-gradient(#31505d 1px, transparent 1px), linear-gradient(90deg,#31505d 1px,transparent 1px), #122d3c; background-size: 6.25% 12.5%; --x: 50%; --y: 50% }
+#pad::before, #pad::after, #dot { content: ""; position: absolute; background: var(--mint); transition: left 45ms linear, top 45ms linear }
+#pad::before { left: var(--x); height: 100%; width: 1px }
+#pad::after { top: var(--y); height: 1px; width: 100% }
+#dot { z-index: 1; top: var(--y); left: var(--x); transform: translate(-50%,-50%); width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--mint); background: #132634 }
+#pad[data-down="true"] #dot { background: var(--mint); box-shadow: 0 0 0 7px #70e5c144, 0 0 25px #70e5c199 }
+#pad[data-empty="true"] > *, #pad[data-empty="true"]::before, #pad[data-empty="true"]::after { opacity: 0 }
+.strip .values { justify-content: center }
+.strip .values span { white-space: nowrap }
+@media(max-width: 970px) { .strip .values .name { display: none } }
+.strip .values b { color: var(--orange) }
+.strip .field { background: repeating-linear-gradient(0deg, #1d3441 0 calc(6.25% - 1px), #44616f calc(6.25% - 1px) 6.25%); overflow: hidden }
+#fill { position: absolute; inset: auto 0 0; height: 0; background: var(--orange); transition: height 45ms linear }
+.meters { display: grid; grid-template-columns: repeat(4,1fr); margin-top: 12px }
+.meters div { background: #1d3543; padding: 12px 16px; border-radius: 12px }
+.meters .label { display: block; color: var(--muted); margin-bottom: 4px }
+.meters b { font-size: 1.45rem; line-height: 1.3 }
+#touch { padding: 0 8px; border-radius: 6px; background: #36515e }
+aside { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 18px; font-size: .95rem }
+strong { color: #f4fafb }
+@media(max-width: 800px) {
+  main { padding-top: 10px }
+  .meters, aside { gap: 8px }
+  .meters { grid-template-columns: 1fr 1fr }
+  aside { grid-template-columns: 1fr }
+  .board { gap: 8px }
+  .panel { padding: 10px }
+  .values span { display: flex; flex-direction: column; text-align: center; font-size: .8rem }
+  .values b { margin: 0 }
+  .label { font-size: .7rem }
+  button, select { padding: 9px 11px }
+}
+@media(prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="index.html">← All checks</a>
+    <span class="label">FX4 · MIDI</span>
+    <button id="reset">Reset</button>
+  </header>
+  <h1>MIDI receiver</h1>
+  <p>Watch the default channel 1 mapping. Swipe the pad, lift, then sweep FX DEPTH.</p>
+  <div class="tools">
+    <button id="choose">Choose MIDI input</button>
+    <select id="ports" aria-label="MIDI input" hidden></select>
+    <button id="stop" hidden>Stop listening</button>
+    <button id="demo">Demo</button>
+  </div>
+  <div class="source" role="status">
+    <span id="mode">Idle</span>
+    <span id="status">Choose a port to listen, or try a simulated gesture with Demo.</span>
+  </div>
+  <div class="board">
+    <section class="panel" aria-label="XY position">
+      <div class="values">
+        <span>Pad X · CC12 <b id="x">—</b></span>
+        <span>Pad Y · CC13 <b id="y">—</b></span>
+      </div>
+      <div class="field" id="pad" data-empty="true" aria-hidden="true"><i id="dot"></i></div>
+    </section>
+    <section class="panel strip" aria-label="FX DEPTH">
+      <div class="values"><span><span class="name">Depth · </span>CC14 <b id="depth">—</b></span></div>
+      <div class="field" aria-hidden="true"><div id="fill"></div></div>
+    </section>
+  </div>
+  <div class="meters">
+    <div><span class="label">Touch · CC102</span><b id="touch">—</b></div>
+    <div><span class="label">Mapped CCs</span><b id="messages">0</b></div>
+    <div><span class="label">Touch pairs</span><b id="pairs">0</b></div>
+    <div><span class="label">Other CCs</span><b id="extra">0</b></div>
+  </div>
+  <aside>
+    <p><strong>Check forwarding.</strong> Choose a dedicated virtual port here. In NTS-3 Mouse, select FX4, choose that same output and start forwarding. Compare counts from a fresh start. Each touch and lift adds one pair.</p>
+    <p><strong>Check the kit directly.</strong> Choose the kit input instead. Fine values count as other CCs. This checks the source only. The page listens locally and never sends MIDI. Stop forwarding in the app when done.</p>
+  </aside>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+let input, access, timer, session = 0;
+let x, y, depth, down, mapped, pairs, other, frame;
+function render() {
+  frame = 0;
+  el("messages").textContent = mapped;
+  el("pairs").textContent = pairs;
+  el("extra").textContent = other;
+  el("x").textContent = x ?? "—";
+  el("y").textContent = y ?? "—";
+  el("depth").textContent = depth ?? "—";
+  el("touch").textContent = down == null ? "—" : down ? "Down" : "Up";
+  el("touch").dataset.down = el("pad").dataset.down = String(!!down);
+  el("pad").dataset.empty = String(x == null || y == null);
+  el("pad").style.setProperty("--x", (x ?? 0) / 127 * 100 + "%");
+  el("pad").style.setProperty("--y", (127 - (y ?? 0)) / 127 * 100 + "%");
+  el("fill").style.height = (depth ?? 0) / 127 * 100 + "%";
+}
+function reset() {
+  x = y = depth = down = null;
+  mapped = pairs = other = 0;
+  cancelAnimationFrame(frame);
+  render();
+}
+function receive([status, cc, value]) {
+  if ((status & 0xf0) !== 0xb0) return;
+  if (status !== 0xb0 || ![12, 13, 14, 102].includes(cc)) {
+    other++;
+  } else {
+    mapped++;
+    if (cc === 12) x = value;
+    if (cc === 13) y = value;
+    if (cc === 14) depth = value;
+    if (cc === 102 && (value === 127 || value === 0)) {
+      if (down && value === 0) pairs++;
+      down = value === 127;
+    }
+  }
+  if (!frame) frame = requestAnimationFrame(render);
+}
+function show(mode, message) {
+  el("mode").textContent = mode;
+  el("mode").dataset.state = mode;
+  el("status").textContent = message;
+}
+function stop() {
+  session++;
+  clearInterval(timer);
+  timer = null;
+  // A background tab can defer animation frames past the final lift.
+  if (frame) {
+    cancelAnimationFrame(frame);
+    render();
+  }
+  if (access) access.onstatechange = null;
+  if (input) {
+    input.onmidimessage = null;
+    input.close().catch(() => {});
+  }
+  input = access = null;
+  el("ports").onchange = null;
+  el("ports").replaceChildren();
+  el("ports").hidden = el("stop").hidden = true;
+  el("choose").disabled = false;
+  el("demo").textContent = "Demo";
+}
+el("choose").onclick = async () => {
+  stop();
+  reset();
+  if (!navigator.requestMIDIAccess) {
+    show("idle", "Web MIDI is unavailable. Try Chrome or Edge on localhost or HTTPS, or use Demo.");
+    return;
+  }
+  const token = session;
+  el("choose").disabled = true;
+  el("stop").hidden = false;
+  show("waiting", "Allow MIDI access, then select the input to monitor.");
+  try {
+    const midi = await navigator.requestMIDIAccess({sysex: false});
+    if (token !== session) return;
+    access = midi;
+    const ports = el("ports");
+    const list = Array.from(midi.inputs.values());
+    if (!list.length) {
+      stop();
+      show("idle", "No MIDI inputs found. Connect a device or create a virtual port and try again.");
+      return;
+    }
+    ports.add(new Option("Select an input…", ""));
+    list.forEach((port, i) => ports.add(new Option((i + 1) + " · " + (port.name || "Unnamed input"), i)));
+    ports.hidden = false;
+    ports.focus();
+    show("waiting", "Select the input. Choose MIDI input again to refresh the list.");
+    ports.onchange = async () => {
+      if (!ports.value || token !== session) return;
+      const port = list[Number(ports.value)];
+      ports.hidden = true;
+      show("waiting", "Opening selected input…");
+      try {
+        await port.open();
+        if (token !== session) { port.close().catch(() => {}); return; }
+        input = port;
+        if (port.state === "disconnected") throw new Error("Input unavailable");
+        access.onstatechange = () => {
+          if (port.state === "disconnected") {
+            stop();
+            show("stopped", "Input disconnected. Last readings retained. Select an input to resume.");
+          }
+        };
+        port.onmidimessage = event => receive(event.data);
+        show("live", port.name || "Selected MIDI input");
+      } catch {
+        if (token !== session) return;
+        stop();
+        show("idle", "Could not open the input. Check the connection and try again.");
+      }
+    };
+  } catch {
+    if (token === session) {
+      stop();
+      show("idle", "MIDI access unavailable. Check site permissions or use Demo.");
+    }
+  } finally {
+    if (token === session) el("choose").disabled = false;
+  }
+};
+el("stop").onclick = () => {
+  stop();
+  show("stopped", "Listening stopped. Last readings retained.");
+};
+el("demo").onclick = () => {
+  const running = !!timer;
+  stop();
+  if (running) { show("demo", "Simulation stopped. Last readings retained."); return; }
+  reset();
+  show("demo", "Simulating two strokes locally. No device is connected to this page.");
+  el("demo").textContent = "Stop demo";
+  let tick = 0;
+  const cc = (number, value) => receive([0xb0, number, value]);
+  timer = setInterval(() => {
+    const i = tick % 58;
+    if (i === 0) cc(102, 127);
+    if (i < 48) {
+      const t = i / 47;
+      cc(12, Math.round(10 + 107 * (tick < 58 ? t : 1 - t)));
+      cc(13, Math.round(64 + 48 * Math.sin(2 * Math.PI * t)));
+      cc(14, Math.round(127 * Math.sin(Math.PI * t)));
+    } else if (i === 48) cc(102, 0);
+    if (++tick === 107) {
+      stop();
+      show("demo", "Simulation complete. Two touch pairs, 292 mapped messages.");
+    }
+  }, 45);
+};
+el("reset").onclick = () => {
+  if (timer) stop();
+  if (!input && !access && !el("choose").disabled) show("idle", "Readings cleared.");
+  reset();
+};
+window.addEventListener("pagehide", () => { stop(); show("idle", "Listening stopped."); });
+</script>
+</body>
+</html>

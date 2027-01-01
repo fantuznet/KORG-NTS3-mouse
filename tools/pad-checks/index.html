@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Pad checks · NTS-3 Mouse</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f7f4; color: #152837; font: 16px/1.5 "Segoe UI",system-ui,sans-serif }
+main { max-width: 1150px; margin: auto; padding: 0 4vw 30px }
+header, nav, footer, .brand { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px }
+header, footer { justify-content: space-between; padding: 22px 0; border-bottom: 1px solid #ccd7d4 }
+header a, footer a { color: #235b58; font-weight: 600; font-size: 14px; text-underline-offset: 4px }
+.brand { font-size: 19px; font-weight: 650; gap: 10px; letter-spacing: -.03em }
+h1 { margin: 34px 0 8px; letter-spacing: -.05em; font-size: clamp(38px,5vw,60px); line-height: 1.1 }
+p { margin: 0; color: #455f68 }
+.lead { max-width: 74ch; font-size: 17px }
+section { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px; margin: 26px 0 34px }
+.card { color: inherit; text-decoration: none; background: white; border-radius: 16px; overflow: hidden; border: 1px solid #cedbd8 }
+.card:hover, .card:focus-visible { border-color: #117560; box-shadow: 0 4px 12px #183a3315 }
+.art { display: grid; place-items: center; background: #132634; height: 155px; color: #70e5c1 }
+.light { background: #e8f1ed; color: #096c5d }
+.art svg { height: 100%; width: 100%; max-height: 155px }
+.copy { padding: 18px 22px 22px }
+h2 { display: flex; align-items: center; gap: 12px; font-size: clamp(19px,2.5vw,24px); margin: 0 0 6px; letter-spacing: -.03em }
+h2::after { content: '→'; margin-left: auto; color: #117560 }
+small { color: #086d5a; font: 600 14px ui-monospace,monospace; letter-spacing: .02em }
+aside { border-left: 3px solid #df7a28; padding-left: 16px }
+footer { border: 0; border-top: 1px solid #ccd7d4; margin-top: 26px; color: #48616b; font-size: 14px }
+[hidden] { display: none }
+@media(max-width:720px) { section { grid-template-columns: 1fr } header { gap: 16px } main { padding-inline: 5vw } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40">
+        <rect width="40" height="40" rx="10" fill="#132634"/>
+        <path stroke="#ffb365" stroke-width="4" stroke-linecap="round" d="M7 10v7"/>
+        <path stroke="#70e5c1" stroke-width="4" stroke-linecap="round" d="M7 23v7"/>
+        <circle cx="24" cy="20" r="10" fill="none" stroke="#70e5c1"/>
+        <circle cx="24" cy="20" r="6" fill="#70e5c1"/>
+      </svg>
+      NTS-3 Mouse
+    </div>
+    <nav aria-label="Project">
+      <a href="https://github.com/fantuznet/KORG-NTS3-mouse">GitHub</a>
+      <a href="https://github.com/fantuznet/KORG-NTS3-mouse/releases/latest">Stable release</a>
+      <a id="offline" href="nts3-pad-checks.zip" download hidden>Download offline checks ↓</a>
+    </nav>
+  </header>
+  <h1>Pad checks</h1>
+  <p class="lead">Choose the layout you want to test. Try the pointer checks with a regular mouse first, or use the MIDI demo without a controller.</p>
+  <section aria-label="Choose a check">
+    <a class="card" href="relative-check.html">
+      <div class="art light">
+        <svg aria-hidden="true" viewBox="0 0 420 155" fill="none" stroke="currentColor">
+          <path stroke="#b2cfc5" stroke-dasharray="3 4" d="M25 78H395M85 25V130M210 25V130M335 25V130"/>
+          <path stroke-width="4" stroke-linecap="round" d="M85 78C118 78 134 39 171 68S250 111 285 87Q312 71 335 78"/>
+          <g fill="currentColor"><circle cx="85" cy="78" r="6"/><circle cx="210" cy="91" r="6"/></g>
+          <circle cx="335" cy="78" r="18" stroke-width="2"/><circle cx="335" cy="78" r="7" fill="#ed8b3a" stroke="none"/>
+        </svg>
+      </div>
+      <div class="copy"><h2><small>FX1</small> Relative movement</h2><p>Follow your trail across short swipes. Check for a jump when you lift and touch again.</p></div>
+    </a>
+    <a class="card" href="position-check.html">
+      <div class="art">
+        <svg aria-hidden="true" viewBox="0 0 420 155" fill="none" stroke="currentColor" stroke-width="2">
+          <g stroke-dasharray="4 5" opacity=".5"><path d="M58 78H362M210 18V137"/><circle cx="210" cy="126" r="18"/><circle cx="310" cy="78" r="18"/></g>
+          <g fill="#164f48"><circle cx="110" cy="78" r="18"/><circle cx="210" cy="30" r="18"/><circle cx="210" cy="78" r="18"/></g>
+          <path d="M103 78l5 5 10-11M203 30l5 5 10-11M203 78l5 5 10-11"/>
+          <path stroke="#ffb365" stroke-linecap="round" stroke-dasharray="1 10" stroke-width="5" d="M235 82Q248 90 279 79"/>
+        </svg>
+      </div>
+      <div class="copy"><h2><small>FX2</small> Absolute position</h2><p>Reach five targets without clicking. Compare the pointer position with where you touch the pad.</p></div>
+    </a>
+    <a class="card" href="draw-check.html">
+      <div class="art light">
+        <svg aria-hidden="true" viewBox="0 0 420 155" fill="none" stroke-width="5" stroke-linecap="round">
+          <defs><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.15" fill="#aecac2"/></pattern></defs>
+          <rect width="420" height="155" fill="url(#dots)"/>
+          <path stroke="currentColor" d="M60 80C120 9 182 37 211 65S277 101 351 38"/>
+          <path stroke="#d86927" d="M66 116Q119 48 192 98T355 86"/>
+        </svg>
+      </div>
+      <div class="copy"><h2><small>FX3</small> Drawing</h2><p>Draw two lines in different colours. Check that the pen releases between strokes.</p></div>
+    </a>
+    <a class="card" href="midi-check.html">
+      <div class="art">
+        <svg aria-hidden="true" viewBox="0 0 420 155" fill="none" stroke="currentColor">
+          <rect x="119" y="21" width="182" height="113" rx="8" stroke-opacity=".45"/>
+          <path d="M119 60H301M243 21V134" stroke-dasharray="5 4"/>
+          <circle cx="243" cy="60" r="14"/><circle cx="243" cy="60" r="6" fill="currentColor"/>
+          <path d="M98 26V128" stroke-width="10" stroke-linecap="round" opacity=".25"/>
+          <path d="M98 49V128" stroke-width="10" stroke-linecap="round" stroke="#ffb365"/>
+        </svg>
+      </div>
+      <div class="copy"><h2><small>FX4</small> MIDI monitor</h2><p>Watch X, Y, depth and touch. Select a dedicated loopback input to check forwarding.</p></div>
+    </a>
+  </section>
+  <aside><strong>Using the kit</strong>
+    <p>Mute the audio and start in preview. Open a check on your main display before enabling output. Avoid the top-left switching corner. Stop output in the adapter before changing layouts. Esc stops control only when the adapter has focus.</p>
+  </aside>
+  <footer>Results stay in this tab. No accounts or uploads.
+    <a href="https://github.com/fantuznet/KORG-NTS3-mouse#windows-11-hardware-results">Windows hardware results ↗</a>
+  </footer>
+</main>
+<script>
+  document.getElementById('offline').hidden = location.protocol === 'file:';
+</script>
+</body>
+</html>
