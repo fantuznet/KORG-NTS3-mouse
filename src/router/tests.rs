@@ -1,4 +1,5 @@
 use super::*;
+use crate::reliability::capture_rows;
 
 #[derive(Default)]
 struct Recorder {
@@ -28,30 +29,22 @@ fn mapping() -> Mapping {
     }
 }
 
-#[test]
-fn windows_v012_fx4_matches_the_independent_loopback_receiver() {
-    use crate::reliability::capture_rows;
-
-    let input = include_str!("../../tests/fixtures/windows-v012/fx4-input.csv");
-    let received = include_str!("../../tests/fixtures/windows-v012/fx4-received.csv");
+fn assert_fx4_route(input: &[(u64, [u8; 3])], received: &str, sent: usize, pairs: usize) {
     let start = Instant::now();
     let mut log = Recorder::default();
     let mut active = Active::new(&mut log, Config::default(), Mapping::default(), start);
 
     // Keep even the fine CCs and timestamp ties. Arm just before the first touch.
-    let mut controls = 0;
-    for (ms, bytes) in capture_rows(input) {
+    for &(ms, bytes) in input {
         let at = start + Duration::from_millis(ms + 1);
         active.send(at, Message::parse(&bytes).unwrap()).unwrap();
-        controls += 1;
     }
-    assert_eq!(controls, 1_210);
-    assert_eq!(active.sent, 452);
+    assert_eq!(active.sent, sent as u64);
     assert!(!active.touched);
     drop(active); // Stopping after a lift must not add another release.
 
     // The receiver has its own clock. Compare every message in arrival order.
-    assert_eq!(log.writes.len(), 452);
+    assert_eq!(log.writes.len(), sent);
     let mut expected = capture_rows(received).map(|(_, bytes)| bytes);
     for (i, actual) in log.writes.iter().enumerate() {
         assert_eq!(Some(*actual), expected.next(), "receiver message {}", i + 1);
@@ -63,7 +56,64 @@ fn windows_v012_fx4_matches_the_independent_loopback_receiver() {
         .filter(|msg| msg[1] == 102)
         .map(|msg| msg[2])
         .collect();
-    assert_eq!(touches, [127, 0, 127, 0, 127, 0, 127, 0]);
+    assert_eq!(touches, [127, 0].repeat(pairs));
+}
+
+#[test]
+fn windows_v012_fx4_matches_the_independent_loopback_receiver() {
+    let input = include_str!("../../tests/fixtures/windows-v012/fx4-input.csv");
+    let received = include_str!("../../tests/fixtures/windows-v012/fx4-received.csv");
+    let rows: Vec<_> = capture_rows(input).collect();
+    assert_eq!(rows.len(), 1_210);
+    assert_fx4_route(&rows, received, 452, 4);
+}
+
+#[test]
+fn windows_v012_fx4_web_matches_loopback_then_monitors_depth_after_stop() {
+    let input = include_str!("../../tests/fixtures/windows-v012/fx4-web-input.csv");
+    let received = include_str!("../../tests/fixtures/windows-v012/fx4-web-received.csv");
+    let rows: Vec<_> = capture_rows(input).collect();
+
+    // Model the Stop button in the input gap from 160,039 to 165,558 ms.
+    // The two MIDI streams cannot tell us the exact time of the click.
+    let (live, stopped) = rows.split_at(rows.partition_point(|(ms, _)| *ms < 163_000));
+    assert_eq!((live.len(), stopped.len()), (1_638, 95));
+    assert_fx4_route(live, received, 647, 6);
+
+    // Replay the same session through the input monitor, including the meter
+    // reset on Stop. Subsequent strip movement should update only depth.
+    let start = Instant::now();
+    let (capture, inbox) = crate::input::channel(start);
+    let mut session = Session::new(Config::default(), start);
+    let mut router = Router::default();
+    let mut monitor = |router: &mut Router, ms, bytes: &[u8; 3]| {
+        let at = start + Duration::from_millis(ms);
+        assert!(capture.receive(at, bytes));
+        router
+            .receive(&mut session, at, inbox.drain(at).unwrap(), &inbox)
+            .unwrap();
+    };
+    for (ms, bytes) in live {
+        monitor(&mut router, *ms, bytes);
+    }
+    assert_eq!(router.values, [Some(58), Some(41), Some(0), Some(0)]);
+    router.stop();
+    assert_eq!(router.values, [None; 4]);
+    let mut coarse = 0;
+    let mut depth = None;
+    for (ms, bytes) in stopped {
+        monitor(&mut router, *ms, bytes);
+        if bytes[1] == 14 {
+            coarse += 1;
+            depth = Some(bytes[2]);
+        } else {
+            assert_eq!(bytes[1], 46);
+        }
+        assert_eq!(router.values, [None, None, depth, None]);
+        assert_eq!(router.sent(), None);
+    }
+    assert_eq!(coarse, 48);
+    assert_eq!(depth, Some(1));
 }
 
 #[test]

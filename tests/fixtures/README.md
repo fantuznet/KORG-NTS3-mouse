@@ -49,7 +49,7 @@ kit and Windows 11 MIDI Services. The kit sent Total FX on MIDIIN2, channel
 and HOLD states. The recordings below extend the earlier shortcut checks
 with pointer, drawing, routing and reset tests.
 
-Run the four regressions on any supported platform with
+Run the five Rust regressions on any supported platform with
 `cargo test --locked --release windows_v012`. No controller, MIDI loopback
 or desktop permissions are needed. The tests use a simulated clock and
 memory-only outputs.
@@ -87,6 +87,51 @@ started separately. Their timestamps cannot measure latency.
 The reset swipe sent XY without a new touch-on. CC102 finally went low
 at 26,868 ms. The replay surrounds this excerpt with simulated FX4
 selections to check that the verified shortcuts survive the reset.
+
+### Live FX4 receiver
+
+On 1 January 2027 (UTC) we ran the [live FX4 check](../../README.md#live-fx4-check)
+in Chrome with the Windows v0.1.2 app. We selected MIDI in the app for
+this run. The earlier 452-message run covered the Pad + FX4 shortcut.
+
+Two listeners recorded the same session independently. Both files use
+the four-column format above, with each clock starting at its first event.
+They preserve every control change in arrival order, including timestamp
+ties. Neither file contains device identifiers or MIDI clock traffic.
+
+- [Kit input](windows-v012/fx4-web-input.csv) contains 1,733 events from
+  MIDIIN2, including 1,038 fine values on CC44, CC45 and CC46.
+- [Virtual cable](windows-v012/fx4-web-received.csv) contains 647 events
+  recorded from loopMIDI alongside Chrome. The port reported 1,941 bytes.
+  The input monitor reported zero drops and the receiver reported no errors.
+
+| Control | Forwarded | Range | Last Chrome reading |
+| --- | ---: | ---: | ---: |
+| X · CC12 | 214 | 0–123 | 58 |
+| Y · CC13 | 251 | 3–120 | 41 |
+| FX DEPTH · CC14 | 170 | 0–127 | 0 |
+| Touch · CC102 | 12 | 127 and 0 | Up |
+
+The first two swipes produced two touch pairs. The first strip sweep
+increased the mapped count from 463 to 516 with five pairs throughout.
+After further input, Chrome retained six pairs, 647 mapped messages and
+zero other CCs when we stopped listening.
+
+**Stop forwarding.** The MIDI data has no timestamp for the button click.
+The [router test](../../src/router/tests.rs) models it in the quiet interval
+between 160,039 and 165,558 ms on the input clock. It compares every
+forwarded message from the first 1,638 input rows with the independent
+recording, in order. The remaining 48 CC14 and 47 CC46 reports reached the
+monitor after forwarding stopped. The app's depth ended at 1 while the
+virtual receiver stayed at 0. The separate clocks cannot establish latency.
+
+**Browser replay.** From the repository root, run
+`python3 -m http.server 8123 --bind 127.0.0.1` and open
+[the browser tests](http://127.0.0.1:8123/tests/pad-checks.html) in Chrome.
+The [test page](../pad-checks.html) uses simulated Web MIDI inputs and
+does not request hardware access. It checks the loopback readings above,
+then replays the full kit input separately. That input yields 695 mapped
+messages and 1,038 other CCs. A successful run shows **All four checks passed**.
 
 ## How to reproduce
 
